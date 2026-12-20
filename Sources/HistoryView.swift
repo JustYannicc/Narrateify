@@ -118,6 +118,8 @@ struct HistoryView: View {
 
             Button {
                 withAnimation(.snappy) {
+                    // Show the new group, even if a search or filter hid everything.
+                    searchText = ""; filterProvider = ""; filterModel = ""
                     let g = history.addGroup()
                     collapsedGroups.remove(g.id)
                     editingGroup = g
