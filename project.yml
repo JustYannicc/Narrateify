@@ -12,13 +12,14 @@ options:
 
 packages:
   # Microsoft deleted this repo in Nov 2026 and download.onnxruntime.ai now
-  # fails TLS (wrong certificate), so 1.24.2 no longer resolves. This
-  # mirror keeps their history; its one commit on top of 1.24.2 only points the
-  # binary targets at its own release and keeps Microsoft's SHA256 checksums, so
-  # SwiftPM still verifies the exact 1.24.2 archives. Pinned by commit.
+  # fails TLS (wrong certificate), so 1.24.2 no longer resolves. This copy
+  # under our own account keeps their history; its commits on top of 1.24.2
+  # only point the binary targets at its own release and keep Microsoft's
+  # SHA256 checksums, so SwiftPM still verifies the exact 1.24.2 archives.
+  # Pinned by commit.
   OnnxRuntime:
-    url: https://github.com/selim6167-lab/onnxruntime-swift-package-manager.git
-    revision: 8d3fb7c668b145514342bc4c1cd683f87de0d833
+    url: https://github.com/JustYannicc/onnxruntime-swift-package-manager.git
+    revision: ae560bf4a5223fc3ebb7b594f9e7521b2f116065
   Sentry:
     url: https://github.com/getsentry/sentry-cocoa.git
     from: 9.29.2
