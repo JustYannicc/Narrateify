@@ -7,10 +7,13 @@ final class ReaderPanel: NSPanel {
     enum Key { case previous, next, playPause, faster, slower, close }
 
     var onKey: ((Key) -> Bool)?
+    /// Every press, before SwiftUI sees it: a new drag can't inherit a stale one.
+    var onMouseDown: (() -> Void)?
 
     override var canBecomeKey: Bool { true }
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown { onMouseDown?() }
         if event.type == .keyDown,
            event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
            let key = Self.key(for: event.keyCode),

@@ -11,7 +11,8 @@ struct ReaderOverlayView: View {
 
     static let contentWidth: CGFloat = 340
 
-    /// Resets on end *and* on cancel, unlike onEnded, so a drag always ends.
+    /// Resets on end *and* on cancel, so a cancelled drag still ends. onEnded
+    /// stays too; the controller ignores whichever end comes second.
     @GestureState private var dragging = false
 
     var body: some View {
@@ -38,7 +39,8 @@ struct ReaderOverlayView: View {
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .gesture(DragGesture(minimumDistance: 2)
             .updating($dragging) { _, state, _ in state = true }
-            .onChanged { _ in onDrag(false) })
+            .onChanged { _ in onDrag(false) }
+            .onEnded { _ in onDrag(true) })
         .onChange(of: dragging) { _, isDragging in if !isDragging { onDrag(true) } }
         .shadow(color: .black.opacity(0.28), radius: 22, y: 10)
         .padding(24)   // breathing room so the shadow isn't clipped
