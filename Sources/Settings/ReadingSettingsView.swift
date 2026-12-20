@@ -27,6 +27,7 @@ struct ReadingSettingsView: View {
                             settings.removeLanguage(profile.language)
                         } label: { Image(systemName: "minus.circle") }
                         .buttonStyle(.borderless)
+                        .accessibilityLabel("Remove \(profile.language.displayName)")
                         .disabled(settings.profiles.count == 1)
                         .help("Stop detecting this language")
                     }
@@ -91,8 +92,10 @@ private struct LanguageChainSection: View {
                 if let testResult {
                     Text(testResult).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
-                Button(testing ? "Testing…" : "Test") { runTest() }
+                if testing { ProgressView().controlSize(.small) }
+                Button("Test") { runTest() }
                     .disabled(testing)
+                    .help("Read a short sample in \(profile.language.displayName)")
             }
         } header: {
             Text(profile.language.displayName)
@@ -197,13 +200,17 @@ private struct RouteRow: View {
             .frame(maxWidth: 210)
             Button { narrator.preview(route, language: language) } label: { Image(systemName: "play.circle") }
                 .buttonStyle(.borderless).help("Preview this voice")
+                .accessibilityLabel("Preview \(VoiceNames.display(route))")
             if index > 0 {
                 Button { perform(.moveUp) } label: { Image(systemName: "chevron.up") }
                     .buttonStyle(.borderless).help(index == 1 ? "Read with this instead" : "Try earlier")
+                    .accessibilityLabel(index == 1 ? "Read with this instead" : "Try earlier")
                 Button { perform(.moveDown) } label: { Image(systemName: "chevron.down") }
                     .buttonStyle(.borderless).disabled(index == count - 1)
+                    .help("Try later").accessibilityLabel("Try later")
                 Button(role: .destructive) { perform(.delete) } label: { Image(systemName: "xmark") }
                     .buttonStyle(.borderless).help("Remove fallback")
+                    .accessibilityLabel("Remove fallback")
             }
         }
         .task(id: route.engine) {
