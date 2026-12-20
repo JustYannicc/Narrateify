@@ -37,7 +37,7 @@ struct HistoryView: View {
         VStack(spacing: 0) {
             toolbar
             Divider()
-            if history.records.isEmpty {
+            if history.records.isEmpty && history.groups.isEmpty {
                 emptyState
             } else if !hasMatches {
                 noMatches
@@ -119,7 +119,7 @@ struct HistoryView: View {
             Button {
                 withAnimation(.snappy) {
                     // Show the new group, even if a search or filter hid everything.
-                    searchText = ""; filterProvider = ""; filterModel = ""
+                    if !hasMatches { searchText = ""; filterProvider = ""; filterModel = "" }
                     let g = history.addGroup()
                     collapsedGroups.remove(g.id)
                     editingGroup = g
