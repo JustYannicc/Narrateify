@@ -221,8 +221,10 @@ struct HistoryView: View {
     }
 
     private var hasMatches: Bool {
-        // Unfiltered, the groups show even when empty (they're where you file things).
-        (!isFiltering && searchText.isEmpty) || history.records.contains(where: passesFilter)
+        // Unfiltered, groups show even when empty (they're where you file
+        // things), and a saved filter can't hide records that don't exist.
+        history.records.isEmpty || (!isFiltering && searchText.isEmpty)
+            || history.records.contains(where: passesFilter)
     }
 
     private var footer: some View {
