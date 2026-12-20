@@ -63,21 +63,22 @@ final class ReaderOverlayController: NSObject {
         let panel = ensurePanel()
         panel.contentView = makeHostingView(for: session)
         if panel.isVisible {
-            if interruptedHide {
-                // A new reading started while the last one faded out (every
-                // read() stops the previous one first): open where the user
-                // works now, without sliding in again.
-                place(panel, on: ReaderScreenFollower.workingScreen())
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.18
-                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                    panel.animator().alphaValue = 1
-                }
-            } else {
-                panel.alphaValue = 1
-                resizeInPlace(panel)
+            // A new reading started while the last one faded out (every read()
+            // stops the previous one first): open where the user works now,
+            // without sliding in again. Otherwise just swap the content in place.
+            // Animated, so it replaces whatever fade or slide is still running.
+            let frame = interruptedHide
+                ? placedFrame(panel, on: ReaderScreenFollower.workingScreen())
+                : resizedFrame(panel)
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.18
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().alphaValue = 1
+                if let frame { panel.animator().setFrame(frame, display: true) }
+            } completionHandler: { [weak self] in
+                guard let self, self.hideGeneration == generation else { return }
+                self.follower.start()
             }
-            follower.start()
             return
         }
 
@@ -149,6 +150,12 @@ final class ReaderOverlayController: NSObject {
     private func drag(ended: Bool) {
         guard let panel else { return }
         let mouse = NSEvent.mouseLocation
+        if dragStart == nil, movingTo != nil {
+            // Grabbed while hopping to another display: the drag wins.
+            moveGeneration += 1
+            movingTo = nil
+            panel.animator().alphaValue = 1
+        }
         let start = dragStart ?? (mouse, panel.frame.origin)
         dragStart = ended ? nil : start
         panel.setFrameOrigin(NSPoint(x: start.origin.x + mouse.x - start.mouse.x,
@@ -190,8 +197,10 @@ final class ReaderOverlayController: NSObject {
             guard let self, self.moveGeneration == generation else { return }
             self.movingTo = nil
             guard panel.isVisible, !self.hiding else { return }
-            // Grabbed during the fade: stay under the pointer, just come back.
-            if self.dragStart == nil { self.place(panel, on: screen) }
+            // The display may have gone during the fade; then just come back.
+            if let screen = NSScreen.screens.first(where: { $0.displayID == screen.displayID }) {
+                self.place(panel, on: screen)
+            }
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.18
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -239,8 +248,13 @@ final class ReaderOverlayController: NSObject {
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, let panel = self.panel, panel.isVisible,
+                guard let self, let panel = self.panel, panel.isVisible, !self.hiding,
                       let screen = self.panelScreen ?? ReaderScreenFollower.workingScreen() else { return }
+                if self.movingTo != nil {   // a hop's target may be the display that just went
+                    self.moveGeneration += 1
+                    self.movingTo = nil
+                    panel.animator().alphaValue = 1
+                }
                 self.place(panel, on: screen)
             }
         }
@@ -263,60 +277,26 @@ final class ReaderOverlayController: NSObject {
 
     /// Size to fit and put at the saved spot (bottom-center by default) on `screen`.
     private func place(_ panel: ReaderPanel, on screen: NSScreen?) {
-        guard let content = panel.contentView else { return }
-        let size = content.fittingSize
-        panel.setContentSize(size)
-        guard let screen = screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
-        panel.setFrameOrigin(ReaderPlacement.origin(for: size, in: screen.visibleFrame, spot: savedSpot(size: size)))
+        if let frame = placedFrame(panel, on: screen) { panel.setFrame(frame, display: true) }
     }
 
-    /// Size to fit, growing/shrinking around the top edge so the box doesn't
-    /// jump, but never past the edges of its display.
-    private func resizeInPlace(_ panel: ReaderPanel) {
-        guard let content = panel.contentView else { return }
+    private func placedFrame(_ panel: ReaderPanel, on screen: NSScreen?) -> NSRect? {
+        guard let content = panel.contentView,
+              let screen = screen ?? NSScreen.main ?? NSScreen.screens.first else { return nil }
+        let size = content.fittingSize
+        let origin = ReaderPlacement.origin(for: size, in: screen.visibleFrame, spot: savedSpot(size: size))
+        return NSRect(origin: origin, size: size)
+    }
+
+    /// Fitted to the content, growing/shrinking around the top edge so the box
+    /// doesn't jump, but never past the edges of its display.
+    private func resizedFrame(_ panel: ReaderPanel) -> NSRect? {
+        guard let content = panel.contentView else { return nil }
         let size = content.fittingSize
         var origin = NSPoint(x: panel.frame.minX, y: panel.frame.maxY - size.height)
         if let vis = panelScreen?.visibleFrame {
             origin = ReaderPlacement.clamp(origin, size: size, in: vis)
         }
-        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        return NSRect(origin: origin, size: size)
     }
-}
-
-/// Borderless panel that can become key (so its controls and keys work)
-/// without activating the app. Intercepts the reader's shortcut keys.
-final class ReaderPanel: NSPanel {
-    enum Key { case previous, next, playPause, faster, slower, close }
-
-    var onKey: ((Key) -> Bool)?
-
-    override var canBecomeKey: Bool { true }
-
-    override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown,
-           event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
-           let key = Self.key(for: event.keyCode),
-           onKey?(key) == true {
-            return
-        }
-        super.sendEvent(event)
-    }
-
-    private static func key(for code: UInt16) -> Key? {
-        switch code {
-        case 123: return .previous    // ←
-        case 124: return .next        // →
-        case 49:  return .playPause   // space
-        case 126: return .faster      // ↑
-        case 125: return .slower      // ↓
-        case 53:  return .close       // esc
-        default:  return nil
-        }
-    }
-}
-
-/// The panel never activates the app, so without this the first click only
-/// focuses it: buttons and dragging would need a second try.
-private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }

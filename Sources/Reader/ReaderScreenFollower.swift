@@ -54,12 +54,9 @@ final class ReaderScreenFollower {
         ) { [weak self] note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             MainActor.assumeIsolated {
-                // Only a regular app's window says where the user works: not
-                // ours (Quick Narrate, Settings), not a launcher or menu-bar
-                // app, not one without a window. Mouse travel covers the rest.
-                guard let self, let app, app.activationPolicy == .regular,
-                      app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-                      let screen = Self.frontWindowScreen(of: app.processIdentifier) else { return }
+                // Apps without a telling window (ours, launchers, menu-bar
+                // apps, windowless ones) don't move it; mouse travel covers them.
+                guard let self, let app, let screen = Self.windowScreen(of: app) else { return }
                 self.move(to: screen)
             }
         })
@@ -77,8 +74,16 @@ final class ReaderScreenFollower {
     /// The display the user is working on: the front app's front window, else
     /// the mouse's display.
     static func workingScreen() -> NSScreen? {
-        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        return front.flatMap(frontWindowScreen(of:)) ?? mouseScreen() ?? NSScreen.main
+        NSWorkspace.shared.frontmostApplication.flatMap(windowScreen(of:)) ?? mouseScreen() ?? NSScreen.main
+    }
+
+    /// Where `app`'s front window is, if it's a regular app other than us: our
+    /// own windows (Quick Narrate, Settings), launchers and menu-bar apps say
+    /// nothing about where the user works.
+    static func windowScreen(of app: NSRunningApplication) -> NSScreen? {
+        guard app.activationPolicy == .regular,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
+        return frontWindowScreen(of: app.processIdentifier)
     }
 
     /// The display under the mouse right now.
