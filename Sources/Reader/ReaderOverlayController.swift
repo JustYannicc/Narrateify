@@ -166,8 +166,11 @@ final class ReaderOverlayController: NSObject {
         }
         let start = dragStart ?? (mouse, panel.frame.origin)
         dragStart = ended ? nil : start
-        panel.setFrameOrigin(NSPoint(x: start.origin.x + mouse.x - start.mouse.x,
-                                     y: start.origin.y + mouse.y - start.mouse.y))
+        // Through the animator, so a settle, slide-in or resize still running
+        // can't snap the panel back from under the pointer.
+        setFrameNow(panel, NSRect(origin: NSPoint(x: start.origin.x + mouse.x - start.mouse.x,
+                                                  y: start.origin.y + mouse.y - start.mouse.y),
+                                  size: panel.frame.size))
         guard ended, let screen = panelScreen else { return }
         // Let go partly off-screen: settle back inside, then remember the spot.
         let vis = screen.visibleFrame
@@ -193,6 +196,8 @@ final class ReaderOverlayController: NSObject {
     /// Hop to `screen` at the same relative spot: a quick fade rather than a
     /// slide across the gap between displays.
     private func move(to screen: NSScreen) {
+        // A drag SwiftUI dropped without onEnded: the button is up, so it's over.
+        if dragStart != nil, NSEvent.pressedMouseButtons & 1 == 0 { dragStart = nil }
         guard let panel, panel.isVisible, !hiding, dragStart == nil else { return }
         moveGeneration += 1
         let generation = moveGeneration
