@@ -11,7 +11,8 @@ options:
     - Base
 
 packages:
-  # Microsoft deleted this repo and download.onnxruntime.ai in Nov 2026. This
+  # Microsoft deleted this repo in Nov 2026 and download.onnxruntime.ai now
+  # fails TLS (wrong certificate), so 1.24.2 no longer resolves. This
   # mirror keeps their history; its one commit on top of 1.24.2 only points the
   # binary targets at its own release and keeps Microsoft's SHA256 checksums, so
   # SwiftPM still verifies the exact 1.24.2 archives. Pinned by commit.
