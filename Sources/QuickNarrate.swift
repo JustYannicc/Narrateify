@@ -25,10 +25,10 @@ final class QuickNarrateWindow: NSObject, NSWindowDelegate {
         )
         let w = NSWindow(contentViewController: hosting)
         w.title = "Quick Narrate"
-        w.styleMask = [.titled, .closable]
+        w.styleMask = [.titled, .closable, .resizable]
         w.isReleasedWhenClosed = false
         w.delegate = self
-        w.setContentSize(NSSize(width: 440, height: 250))
+        w.setContentSize(NSSize(width: 460, height: 260))
         w.center()
         w.makeKeyAndOrderFront(nil)
         window = w
@@ -54,7 +54,7 @@ final class TextReviewWindow: NSObject, NSWindowDelegate {
         window?.close()
 
         let hosting = NSHostingController(
-            rootView: QuickNarrateView(initialText: text, title: title,
+            rootView: QuickNarrateView(initialText: text,
                                        onClose: { [weak self] in self?.window?.close() })
                 .environmentObject(AppState.shared)
         )
@@ -75,17 +75,14 @@ final class TextReviewWindow: NSObject, NSWindowDelegate {
 }
 
 /// The Quick Narrate panel contents.
-private struct QuickNarrateView: View {
+struct QuickNarrateView: View {
     @EnvironmentObject var state: AppState
     @State private var text: String
     @FocusState private var focused: Bool
-    let title: String
     let onClose: () -> Void
 
-    init(initialText: String = "", title: String = "Quick Narrate",
-         onClose: @escaping () -> Void) {
+    init(initialText: String = "", onClose: @escaping () -> Void) {
         _text = State(initialValue: initialText)
-        self.title = title
         self.onClose = onClose
     }
 
@@ -95,54 +92,66 @@ private struct QuickNarrateView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label(title, systemImage: "text.bubble")
-                    .font(.headline)
-                Spacer()
-                Text(state.narrator.settings.languages.map(\.displayName).joined(separator: " · "))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
+            // The window title already names it; no second heading in here.
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $text)
                     .font(.body)
-                    .frame(minHeight: 120)
                     .focused($focused)
                     .scrollContentBackground(.hidden)
                     .padding(6)
-                    .background(RoundedRectangle(cornerRadius: 8)
-                        .fill(Color(nsColor: .textBackgroundColor)))
-                    .overlay(RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(Color.secondary.opacity(0.25)))
                 if text.isEmpty {
-                    Text("Type or paste text — or a URL to read the article…")
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 14).padding(.leading, 12)
+                    // On the editor's first line: 6 pt padding + TextKit's 5 pt line fragment padding.
+                    Text("Type or paste text, or a link to read the article")
+                        .font(.body)
+                        .foregroundStyle(.tertiary)
+                        .padding(.leading, 11).padding(.top, 6)
                         .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
             }
+            .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color(nsColor: .textBackgroundColor)))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(focused ? Color.accentColor.opacity(0.6) : Color.secondary.opacity(0.25),
+                              lineWidth: focused ? 1.5 : 1))
+            .animation(.easeOut(duration: 0.15), value: focused)
 
-            HStack {
+            HStack(spacing: 10) {
                 Button {
                     if let s = NSPasteboard.general.string(forType: .string) { text = s }
                 } label: {
                     Label("Paste", systemImage: "doc.on.clipboard")
                 }
-                if !trimmed.isEmpty {
-                    Text("\(trimmed.count) characters")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
+                .help("Replace the text with the clipboard")
+                Text(footnote)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .monospacedDigit()
+                Spacer(minLength: 0)
+                Button("Cancel", action: onClose)
+                    .keyboardShortcut(.cancelAction)
                 Button("Narrate") { narrate() }
                     .keyboardShortcut(.return, modifiers: .command)
                     .buttonStyle(.borderedProminent)
                     .disabled(trimmed.isEmpty)
+                    .help("Narrate (⌘↩)")
             }
         }
         .padding(16)
-        .frame(width: 440)
+        .frame(minWidth: 440, maxWidth: .infinity, minHeight: 200, maxHeight: .infinity)
         .onAppear { focused = true }
+    }
+
+    /// Character count once there's text; until then, which languages it listens for.
+    private var footnote: String {
+        if !trimmed.isEmpty {
+            if AppState.bareURL(in: trimmed) != nil { return "Reads the article at this link" }
+            return "\(trimmed.count.formatted()) characters"
+        }
+        return state.narrator.settings.languages.map(\.displayName).joined(separator: " · ")
     }
 
     private func narrate() {
