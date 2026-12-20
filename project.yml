@@ -11,9 +11,13 @@ options:
     - Base
 
 packages:
+  # Microsoft deleted this repo and download.onnxruntime.ai in Nov 2026. This
+  # mirror keeps their history; its one commit on top of 1.24.2 only points the
+  # binary targets at its own release and keeps Microsoft's SHA256 checksums, so
+  # SwiftPM still verifies the exact 1.24.2 archives. Pinned by commit.
   OnnxRuntime:
-    url: https://github.com/microsoft/onnxruntime-swift-package-manager.git
-    exactVersion: 1.24.2
+    url: https://github.com/selim6167-lab/onnxruntime-swift-package-manager.git
+    revision: 8d3fb7c668b145514342bc4c1cd683f87de0d833
   Sentry:
     url: https://github.com/getsentry/sentry-cocoa.git
     from: 9.29.2
