@@ -24,12 +24,18 @@ final class ReaderOverlayController: NSObject {
 
     private let spots = ReaderSpotStore()
     private lazy var follower = ReaderScreenFollower(
-        currentScreen: { [weak self] in self?.panelScreen },
+        currentScreen: { [weak self] in self?.movingTo ?? self?.panelScreen },
         moveTo: { [weak self] in self?.move(to: $0) })
     private var screensObserver: NSObjectProtocol?
 
     var isVisible: Bool { panel?.isVisible ?? false }
     private var hideGeneration = 0
+    /// Fading out after hide(); a show() in that window is a fresh show.
+    private var hiding = false
+    /// Bumped by every move, show and hide, so only the latest hop lands.
+    private var moveGeneration = 0
+    /// Where a hop still fading out is headed: the follower compares against it.
+    private var movingTo: NSScreen?
     /// Mouse and panel origin when the current drag started.
     private var dragStart: (mouse: NSPoint, origin: NSPoint)?
 
@@ -48,17 +54,34 @@ final class ReaderOverlayController: NSObject {
     /// Show `session` (replacing any previous one's view). Doesn't start it.
     func show(_ session: ReadingSession) {
         self.session = session
+        let interruptedHide = hiding
+        hiding = false
         hideGeneration += 1          // cancels a fade-out still in flight
+        let generation = hideGeneration
+        moveGeneration += 1          // and a hop between displays
+        movingTo = nil
         let panel = ensurePanel()
         panel.contentView = makeHostingView(for: session)
-        guard !panel.isVisible else {
-            panel.alphaValue = 1
-            resizeInPlace(panel)
+        if panel.isVisible {
+            if interruptedHide {
+                // A new reading started while the last one faded out (every
+                // read() stops the previous one first): open where the user
+                // works now, without sliding in again.
+                place(panel, on: ReaderScreenFollower.workingScreen())
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.18
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    panel.animator().alphaValue = 1
+                }
+            } else {
+                panel.alphaValue = 1
+                resizeInPlace(panel)
+            }
+            follower.start()
             return
         }
 
-        place(panel, on: Self.workingScreen())
-        follower.start()
+        place(panel, on: ReaderScreenFollower.workingScreen())
         let target = panel.frame
         var start = target
         start.origin.y -= 16
@@ -70,6 +93,10 @@ final class ReaderOverlayController: NSObject {
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().alphaValue = 1
             panel.animator().setFrame(target, display: true)
+        } completionHandler: { [weak self] in
+            // Follow only once it has landed, so a hop can't fight the slide-in.
+            guard let self, self.hideGeneration == generation else { return }
+            self.follower.start()
         }
     }
 
@@ -77,6 +104,9 @@ final class ReaderOverlayController: NSObject {
         guard let panel, panel.isVisible else { return }
         hideGeneration += 1
         let generation = hideGeneration
+        hiding = true
+        moveGeneration += 1
+        movingTo = nil
         follower.stop()
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.22
@@ -85,6 +115,7 @@ final class ReaderOverlayController: NSObject {
         }, completionHandler: { [weak self] in
             // A show() during the fade wins: don't order its panel out.
             guard let self, self.hideGeneration == generation else { return }
+            self.hiding = false
             panel.orderOut(nil)
             // Drop the finished session (and its cached audio) with the view.
             panel.contentView = nil
@@ -138,15 +169,6 @@ final class ReaderOverlayController: NSObject {
 
     // MARK: Screens
 
-    /// The display the user is working on: the front app's front window, else
-    /// the mouse's display.
-    private static func workingScreen() -> NSScreen? {
-        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        return front.flatMap(ReaderScreenFollower.frontWindowScreen(of:))
-            ?? ReaderScreenFollower.mouseScreen()
-            ?? NSScreen.main
-    }
-
     /// The display the panel is on (by its center; nearest if between them).
     private var panelScreen: NSScreen? {
         guard let panel else { return nil }
@@ -156,14 +178,20 @@ final class ReaderOverlayController: NSObject {
     /// Hop to `screen` at the same relative spot: a quick fade rather than a
     /// slide across the gap between displays.
     private func move(to screen: NSScreen) {
-        guard let panel, panel.isVisible, dragStart == nil else { return }
-        let generation = hideGeneration
+        guard let panel, panel.isVisible, !hiding, dragStart == nil else { return }
+        moveGeneration += 1
+        let generation = moveGeneration
+        movingTo = screen
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.1
             panel.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
-            guard let self, self.hideGeneration == generation, panel.isVisible else { return }
-            self.place(panel, on: screen)
+            // A newer hop, show or hide took over: it owns the panel now.
+            guard let self, self.moveGeneration == generation else { return }
+            self.movingTo = nil
+            guard panel.isVisible, !self.hiding else { return }
+            // Grabbed during the fade: stay under the pointer, just come back.
+            if self.dragStart == nil { self.place(panel, on: screen) }
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.18
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -212,7 +240,7 @@ final class ReaderOverlayController: NSObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let panel = self.panel, panel.isVisible,
-                      let screen = self.panelScreen ?? Self.workingScreen() else { return }
+                      let screen = self.panelScreen ?? ReaderScreenFollower.workingScreen() else { return }
                 self.place(panel, on: screen)
             }
         }

@@ -4,10 +4,10 @@ import AppKit
 /// says when that's no longer the display the reader is on. (Display
 /// arrangement changes are the controller's job: it re-places in place.)
 ///
-/// "Working on" is the display of the app that just came forward (its front
-/// window), else the display with the mouse. App and Space switches are acted
-/// on at once; plain mouse travel only after the pointer has stayed on the
-/// other display for `dwell`, so sweeping across a display edge doesn't drag
+/// "Working on" is the display of the front app's front window, else the
+/// display with the mouse. App and Space switches are acted on at once; plain
+/// mouse travel only after the pointer has crossed onto another display and
+/// stayed there for `dwell`, so sweeping across a display edge doesn't drag
 /// the reader along.
 @MainActor
 final class ReaderScreenFollower {
@@ -16,6 +16,7 @@ final class ReaderScreenFollower {
     private let moveTo: (NSScreen) -> Void
     private let dwell: Duration
 
+    private var running = false
     private var monitor: Any?
     private var observers: [NSObjectProtocol] = []
     private var pending: Task<Void, Never>?
@@ -30,7 +31,8 @@ final class ReaderScreenFollower {
     }
 
     func start() {
-        guard monitor == nil else { return }
+        guard !running else { return }
+        running = true
         lastMouseDisplay = Self.mouseScreen()?.displayID
         // Mouse-moved global monitors need no Accessibility grant (only key
         // events do). Our own panel's events never reach a global monitor, and
@@ -43,7 +45,7 @@ final class ReaderScreenFollower {
             forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, let screen = Self.mouseScreen() else { return }
+                guard let self, let screen = Self.workingScreen() else { return }
                 self.move(to: screen)
             }
         })
@@ -51,14 +53,14 @@ final class ReaderScreenFollower {
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            let pid = app?.processIdentifier
             MainActor.assumeIsolated {
-                guard let self else { return }
-                // Our own windows (Quick Narrate, Settings) say nothing about where the user works.
-                guard pid != ProcessInfo.processInfo.processIdentifier else { return }
-                if let screen = pid.flatMap(Self.frontWindowScreen(of:)) ?? Self.mouseScreen() {
-                    self.move(to: screen)
-                }
+                // Only a regular app's window says where the user works: not
+                // ours (Quick Narrate, Settings), not a launcher or menu-bar
+                // app, not one without a window. Mouse travel covers the rest.
+                guard let self, let app, app.activationPolicy == .regular,
+                      app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+                      let screen = Self.frontWindowScreen(of: app.processIdentifier) else { return }
+                self.move(to: screen)
             }
         })
     }
@@ -66,12 +68,17 @@ final class ReaderScreenFollower {
     func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
-        observers.forEach {
-            NSWorkspace.shared.notificationCenter.removeObserver($0)
-            NotificationCenter.default.removeObserver($0)
-        }
+        observers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
         observers = []
+        running = false
         cancelPending()
+    }
+
+    /// The display the user is working on: the front app's front window, else
+    /// the mouse's display.
+    static func workingScreen() -> NSScreen? {
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        return front.flatMap(frontWindowScreen(of:)) ?? mouseScreen() ?? NSScreen.main
     }
 
     /// The display under the mouse right now.
