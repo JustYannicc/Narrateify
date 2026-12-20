@@ -203,8 +203,7 @@ struct HistoryView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// Records exist, but the search or filters hide all of them (groups
-    /// still show, possibly empty, so only bail out when there are none).
+    /// Records exist, but the search or filters hide all of them.
     private var noMatches: some View {
         ContentUnavailableView {
             Label("No matches", systemImage: "magnifyingglass")
@@ -220,7 +219,8 @@ struct HistoryView: View {
     }
 
     private var hasMatches: Bool {
-        !history.groups.isEmpty || history.records.contains(where: passesFilter)
+        // Unfiltered, the groups show even when empty (they're where you file things).
+        (!isFiltering && searchText.isEmpty) || history.records.contains(where: passesFilter)
     }
 
     private var footer: some View {
