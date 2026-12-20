@@ -11,6 +11,10 @@ struct ReaderOverlayView: View {
 
     static let contentWidth: CGFloat = 340
 
+    /// Resets on end *and* on cancel, so a cancelled drag still ends. onEnded
+    /// stays too; the controller ignores whichever end comes second.
+    @GestureState private var dragging = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
@@ -34,8 +38,10 @@ struct ReaderOverlayView: View {
         // (isMovableByWindowBackground never fires: SwiftUI eats the clicks.)
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .gesture(DragGesture(minimumDistance: 2)
+            .updating($dragging) { _, state, _ in state = true }
             .onChanged { _ in onDrag(false) }
             .onEnded { _ in onDrag(true) })
+        .onChange(of: dragging) { _, isDragging in if !isDragging { onDrag(true) } }
         .shadow(color: .black.opacity(0.28), radius: 22, y: 10)
         .padding(24)   // breathing room so the shadow isn't clipped
         .animation(.easeInOut(duration: 0.2), value: session.currentIndex)
@@ -59,6 +65,8 @@ struct ReaderOverlayView: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 20, height: 20)
                     .background(Circle().fill(.primary.opacity(0.08)))
+                    .frame(width: 28, height: 28)       // hit target; the circle stays small
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("Stop reading (esc)")
@@ -172,14 +180,20 @@ struct ReaderOverlayView: View {
 
 /// Small looping arc for "waiting on synthesis".
 struct ReaderSpinner: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var spinning = false
 
     var body: some View {
         Circle()
             .trim(from: 0.15, to: 0.85)
             .stroke(.secondary, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-            .rotationEffect(.degrees(spinning ? 360 : 0))
-            .animation(.linear(duration: 0.9).repeatForever(autoreverses: false), value: spinning)
+            // Reduce Motion: a slow pulse instead of a spin.
+            .rotationEffect(.degrees(spinning && !reduceMotion ? 360 : 0))
+            .opacity(spinning && reduceMotion ? 0.35 : 1)
+            .animation(reduceMotion
+                           ? .easeInOut(duration: 0.9).repeatForever()
+                           : .linear(duration: 0.9).repeatForever(autoreverses: false),
+                       value: spinning)
             .onAppear { spinning = true }
     }
 }
@@ -188,6 +202,7 @@ struct ReaderSpinner: View {
 /// phase, frozen while paused or buffering.
 struct ReaderEqualizer: View {
     var active: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var animating = false
 
     var body: some View {
@@ -195,15 +210,19 @@ struct ReaderEqualizer: View {
             ForEach(0..<4, id: \.self) { i in
                 Capsule()
                     .fill(Color.accentColor.gradient)
-                    .scaleEffect(x: 1, y: animating ? 1.0 : 0.3, anchor: .center)
+                    // Reduce Motion: bars stand at staggered heights instead of bouncing.
+                    .scaleEffect(x: 1, y: reduceMotion ? (animating ? [0.6, 1, 0.75, 0.45][i] : 0.3)
+                                                       : (animating ? 1.0 : 0.3),
+                                 anchor: .center)
                     .animation(
-                        active
+                        active && !reduceMotion
                             ? .easeInOut(duration: 0.5).repeatForever().delay(Double(i) * 0.11)
                             : .easeOut(duration: 0.2),
                         value: animating
                     )
             }
         }
+        .accessibilityHidden(true)
         .onAppear { animating = active }
         .onChange(of: active) { _, newValue in animating = newValue }
     }

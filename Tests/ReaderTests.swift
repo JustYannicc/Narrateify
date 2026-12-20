@@ -583,29 +583,8 @@ final class ReaderSnapshotTests: XCTestCase {
         }
     }
 
-    /// Hosts the view in a real (offscreen-positioned) window over a desktop-ish
-    /// backdrop so materials and AppKit-backed controls render like they do live.
     private func snapshot<V: View>(_ view: V, scheme: ColorScheme, to url: URL) throws {
-        let backdrop = LinearGradient(colors: scheme == .dark
-                                          ? [Color(red: 0.13, green: 0.16, blue: 0.27), Color(red: 0.32, green: 0.18, blue: 0.30)]
-                                          : [Color(red: 0.80, green: 0.86, blue: 0.95), Color(red: 0.95, green: 0.85, blue: 0.80)],
-                                      startPoint: .topLeading, endPoint: .bottomTrailing)
-        let root = view.background(backdrop).environment(\.colorScheme, scheme)
-        let hosting = NSHostingView(rootView: root)
-        hosting.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
-        hosting.frame = NSRect(origin: .zero, size: hosting.fittingSize)
-        let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.appearance = hosting.appearance
-        window.contentView = hosting
-        window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
-        window.orderFrontRegardless()
-        defer { window.orderOut(nil) }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.4))   // let layout + preferences settle
-
-        let rep = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
-        hosting.cacheDisplay(in: hosting.bounds, to: rep)
-        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
-        try png.write(to: url)
+        try Snapshot.render(view, scheme: scheme, to: url)
     }
 }
 

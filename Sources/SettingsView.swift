@@ -162,7 +162,7 @@ struct GeneralView: View {
             Section("Reader") {
                 Toggle("Show the reader while reading", isOn: $state.overlayEnabled)
                 HStack {
-                    Text("Shows the text with the current word highlighted; ←/→ jump by section. Drag it anywhere.")
+                    Text("Shows the text with the current word highlighted; ←/→ jump by section. Drag it anywhere: it keeps that spot and follows you to whichever display you're working on.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -228,7 +228,6 @@ struct GeneralView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Link(destination: url) {
                     Label("Update available: \(version)", systemImage: "arrow.down.circle.fill")
-                        .foregroundStyle(.blue)
                 }
                 if download != nil {
                     Button {
@@ -276,7 +275,8 @@ struct PronunciationEditor: View {
                 Image(systemName: "arrow.right").foregroundStyle(.secondary)
                 TextField("as", text: $rule.to)
                 Toggle("Whole word", isOn: $rule.wholeWord)
-                    .labelsHidden()
+                    .toggleStyle(.checkbox)
+                    .fixedSize()
                     .help("Match whole words only")
                 Button(role: .destructive) {
                     state.pronunciations.removeAll { $0.id == rule.id }
@@ -284,6 +284,8 @@ struct PronunciationEditor: View {
                     Image(systemName: "trash")
                 }
                 .buttonStyle(.borderless)
+                .help("Delete rule")
+                .accessibilityLabel("Delete rule")
             }
         }
 
@@ -301,6 +303,8 @@ struct PronunciationEditor: View {
                 Label("Add", systemImage: "plus.circle.fill")
             }
             .buttonStyle(.borderless)
+            .disabled(from.trimmingCharacters(in: .whitespaces).isEmpty
+                      || to.trimmingCharacters(in: .whitespaces).isEmpty)
         }
     }
 }
