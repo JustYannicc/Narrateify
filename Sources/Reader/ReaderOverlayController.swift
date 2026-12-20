@@ -1,14 +1,18 @@
 import SwiftUI
 import AppKit
 
-/// Shows a `ReadingSession` in a floating, draggable, non-activating panel —
-/// same plumbing as `SynthesisOverlay`, separate saved position.
+/// Shows a `ReadingSession` in a floating, draggable, non-activating panel.
+///
+/// It opens on the display the user is working on and follows them to another
+/// one while reading (`ReaderScreenFollower`). The dragged position is saved
+/// relative to the screen (`ReaderPlacement.Spot`), so it carries across
+/// displays.
 ///
 /// The transport methods here are what global hotkeys should call: the panel
 /// is non-activating, so its own key handling (←/→, space, esc, ↑/↓) only
 /// works once the user has clicked into it.
 @MainActor
-final class ReaderOverlayController: NSObject, NSWindowDelegate {
+final class ReaderOverlayController: NSObject {
     static let shared = ReaderOverlayController()
 
     /// Called after the user closes the reader (button or esc). The session is
@@ -18,8 +22,11 @@ final class ReaderOverlayController: NSObject, NSWindowDelegate {
     private(set) var session: ReadingSession?
     private var panel: ReaderPanel?
 
-    private let originXKey = "readerOverlayOriginX"
-    private let originYKey = "readerOverlayOriginY"
+    private let spots = ReaderSpotStore()
+    private lazy var follower = ReaderScreenFollower(
+        currentScreen: { [weak self] in self?.panelScreen },
+        moveTo: { [weak self] in self?.move(to: $0) })
+    private var screensObserver: NSObjectProtocol?
 
     var isVisible: Bool { panel?.isVisible ?? false }
     private var hideGeneration = 0
@@ -46,11 +53,12 @@ final class ReaderOverlayController: NSObject, NSWindowDelegate {
         panel.contentView = makeHostingView(for: session)
         guard !panel.isVisible else {
             panel.alphaValue = 1
-            position(panel, keepOrigin: true)
+            resizeInPlace(panel)
             return
         }
 
-        position(panel)
+        place(panel, on: Self.workingScreen())
+        follower.start()
         let target = panel.frame
         var start = target
         start.origin.y -= 16
@@ -69,6 +77,7 @@ final class ReaderOverlayController: NSObject, NSWindowDelegate {
         guard let panel, panel.isVisible else { return }
         hideGeneration += 1
         let generation = hideGeneration
+        follower.stop()
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.22
             ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
@@ -85,9 +94,8 @@ final class ReaderOverlayController: NSObject, NSWindowDelegate {
 
     /// Forget the saved position and recenter (for Settings).
     func resetPosition() {
-        UserDefaults.standard.removeObject(forKey: originXKey)
-        UserDefaults.standard.removeObject(forKey: originYKey)
-        if let panel, panel.isVisible { position(panel, ignoringSaved: true) }
+        spots.reset()
+        if let panel, panel.isVisible, let screen = panelScreen { place(panel, on: screen) }
     }
 
     // MARK: Transport (bind global hotkeys here)
@@ -114,6 +122,58 @@ final class ReaderOverlayController: NSObject, NSWindowDelegate {
         dragStart = ended ? nil : start
         panel.setFrameOrigin(NSPoint(x: start.origin.x + mouse.x - start.mouse.x,
                                      y: start.origin.y + mouse.y - start.mouse.y))
+        guard ended, let screen = panelScreen else { return }
+        // Let go partly off-screen: settle back inside, then remember the spot.
+        let vis = screen.visibleFrame
+        let origin = ReaderPlacement.clamp(panel.frame.origin, size: panel.frame.size, in: vis)
+        if origin != panel.frame.origin {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.18
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().setFrameOrigin(origin)
+            }
+        }
+        spots.save(ReaderPlacement.spot(for: NSRect(origin: origin, size: panel.frame.size), in: vis))
+    }
+
+    // MARK: Screens
+
+    /// The display the user is working on: the front app's front window, else
+    /// the mouse's display.
+    private static func workingScreen() -> NSScreen? {
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        return front.flatMap(ReaderScreenFollower.frontWindowScreen(of:))
+            ?? ReaderScreenFollower.mouseScreen()
+            ?? NSScreen.main
+    }
+
+    /// The display the panel is on (by its center; nearest if between them).
+    private var panelScreen: NSScreen? {
+        guard let panel else { return nil }
+        return NSScreen.containing(NSPoint(x: panel.frame.midX, y: panel.frame.midY))
+    }
+
+    /// Hop to `screen` at the same relative spot: a quick fade rather than a
+    /// slide across the gap between displays.
+    private func move(to screen: NSScreen) {
+        guard let panel, panel.isVisible, dragStart == nil else { return }
+        let generation = hideGeneration
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.1
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            guard let self, self.hideGeneration == generation, panel.isVisible else { return }
+            self.place(panel, on: screen)
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.18
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().alphaValue = 1
+            }
+        })
+    }
+
+    private func savedSpot(size: CGSize) -> ReaderPlacement.Spot? {
+        spots.load(panelSize: size, screens: NSScreen.screens.map { ($0.frame, $0.visibleFrame) })
     }
 
     // MARK: Panel plumbing
@@ -136,7 +196,6 @@ final class ReaderOverlayController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        panel.delegate = self
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.backgroundColor = .clear
@@ -146,6 +205,17 @@ final class ReaderOverlayController: NSObject, NSWindowDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary,
                                     .stationary, .ignoresCycle]
         panel.onKey = { [weak self] key in self?.handle(key) ?? false }
+        // A display unplugged or rearranged: stay at the same spot on whichever
+        // display the panel is now nearest to.
+        screensObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let panel = self.panel, panel.isVisible,
+                      let screen = self.panelScreen ?? Self.workingScreen() else { return }
+                self.place(panel, on: screen)
+            }
+        }
         self.panel = panel
         return panel
     }
@@ -163,39 +233,25 @@ final class ReaderOverlayController: NSObject, NSWindowDelegate {
         return true
     }
 
-    /// Size to fit; place at the saved origin, or bottom-center by default.
-    private func position(_ panel: ReaderPanel, ignoringSaved: Bool = false, keepOrigin: Bool = false) {
+    /// Size to fit and put at the saved spot (bottom-center by default) on `screen`.
+    private func place(_ panel: ReaderPanel, on screen: NSScreen?) {
         guard let content = panel.contentView else { return }
         let size = content.fittingSize
-        if keepOrigin {
-            // Grow/shrink around the top edge so the box doesn't jump.
-            let top = panel.frame.maxY
-            panel.setFrame(NSRect(x: panel.frame.minX, y: top - size.height,
-                                  width: size.width, height: size.height), display: true)
-            return
-        }
         panel.setContentSize(size)
-
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
-        let vis = screen.visibleFrame
-        let defaults = UserDefaults.standard
-        if !ignoringSaved,
-           defaults.object(forKey: originXKey) != nil,
-           defaults.object(forKey: originYKey) != nil {
-            let x = min(max(defaults.double(forKey: originXKey), vis.minX), vis.maxX - size.width)
-            let y = min(max(defaults.double(forKey: originYKey), vis.minY), vis.maxY - size.height)
-            panel.setFrameOrigin(NSPoint(x: x, y: y))
-        } else {
-            panel.setFrameOrigin(NSPoint(x: vis.midX - size.width / 2, y: vis.minY + 120))
-        }
+        guard let screen = screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
+        panel.setFrameOrigin(ReaderPlacement.origin(for: size, in: screen.visibleFrame, spot: savedSpot(size: size)))
     }
 
-    // MARK: NSWindowDelegate — persist the dragged position
-
-    func windowDidMove(_ notification: Notification) {
-        guard let panel, panel.isVisible else { return }
-        UserDefaults.standard.set(panel.frame.origin.x, forKey: originXKey)
-        UserDefaults.standard.set(panel.frame.origin.y, forKey: originYKey)
+    /// Size to fit, growing/shrinking around the top edge so the box doesn't
+    /// jump, but never past the edges of its display.
+    private func resizeInPlace(_ panel: ReaderPanel) {
+        guard let content = panel.contentView else { return }
+        let size = content.fittingSize
+        var origin = NSPoint(x: panel.frame.minX, y: panel.frame.maxY - size.height)
+        if let vis = panelScreen?.visibleFrame {
+            origin = ReaderPlacement.clamp(origin, size: size, in: vis)
+        }
+        panel.setFrame(NSRect(origin: origin, size: size), display: true)
     }
 }
 
