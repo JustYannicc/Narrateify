@@ -60,6 +60,7 @@ final class ReaderOverlayController: NSObject {
         let generation = hideGeneration
         moveGeneration += 1          // and a hop between displays
         movingTo = nil
+        dragStart = nil              // a drag torn down with the old view never ends
         let panel = ensurePanel()
         panel.contentView = makeHostingView(for: session)
         if panel.isVisible {
@@ -67,9 +68,15 @@ final class ReaderOverlayController: NSObject {
             // stops the previous one first): open where the user works now,
             // without sliding in again. Otherwise just swap the content in place.
             // Animated, so it replaces whatever fade or slide is still running.
-            let frame = interruptedHide
+            var frame = interruptedHide
                 ? placedFrame(panel, on: ReaderScreenFollower.workingScreen())
                 : resizedFrame(panel)
+            if let target = frame, NSScreen.containing(NSPoint(x: target.midX, y: target.midY))?.displayID
+                != panelScreen?.displayID {
+                // Another display: jump there rather than slide across the gap.
+                setFrameNow(panel, target)
+                frame = nil
+            }
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.18
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -82,8 +89,8 @@ final class ReaderOverlayController: NSObject {
             return
         }
 
-        place(panel, on: ReaderScreenFollower.workingScreen())
-        let target = panel.frame
+        // Hidden, so nothing is animating it: plain frame math, no animator.
+        guard let target = placedFrame(panel, on: ReaderScreenFollower.workingScreen()) else { return }
         var start = target
         start.origin.y -= 16
         panel.alphaValue = 0
@@ -108,6 +115,7 @@ final class ReaderOverlayController: NSObject {
         hiding = true
         moveGeneration += 1
         movingTo = nil
+        dragStart = nil
         follower.stop()
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.22
@@ -249,8 +257,12 @@ final class ReaderOverlayController: NSObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let panel = self.panel, panel.isVisible, !self.hiding,
-                      let screen = self.panelScreen ?? ReaderScreenFollower.workingScreen() else { return }
-                if self.movingTo != nil {   // a hop's target may be the display that just went
+                      var screen = self.panelScreen ?? ReaderScreenFollower.workingScreen() else { return }
+                if let target = self.movingTo {
+                    // Finish the hop now if its display is still there, else drop it.
+                    if let fresh = NSScreen.screens.first(where: { $0.displayID == target.displayID }) {
+                        screen = fresh
+                    }
                     self.moveGeneration += 1
                     self.movingTo = nil
                     panel.animator().alphaValue = 1
@@ -277,7 +289,16 @@ final class ReaderOverlayController: NSObject {
 
     /// Size to fit and put at the saved spot (bottom-center by default) on `screen`.
     private func place(_ panel: ReaderPanel, on screen: NSScreen?) {
-        if let frame = placedFrame(panel, on: screen) { panel.setFrame(frame, display: true) }
+        if let frame = placedFrame(panel, on: screen) { setFrameNow(panel, frame) }
+    }
+
+    /// Set the frame now, replacing any frame animation still running (a plain
+    /// setFrame would be overwritten when that animation lands).
+    private func setFrameNow(_ panel: ReaderPanel, _ frame: NSRect) {
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0
+            panel.animator().setFrame(frame, display: true)
+        }
     }
 
     private func placedFrame(_ panel: ReaderPanel, on screen: NSScreen?) -> NSRect? {
