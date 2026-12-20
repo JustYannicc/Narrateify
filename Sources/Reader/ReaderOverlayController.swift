@@ -36,8 +36,8 @@ final class ReaderOverlayController: NSObject {
     private var moveGeneration = 0
     /// Where a hop still fading out is headed: the follower compares against it.
     private var movingTo: NSScreen?
-    /// Mouse and panel origin when the current drag started.
-    private var dragStart: (mouse: NSPoint, origin: NSPoint)?
+    /// Mouse, panel origin and fitted size when the current drag started.
+    private var dragStart: (mouse: NSPoint, origin: NSPoint, size: NSSize)?
 
     /// Build the panel and SwiftUI view graph ahead of time (at launch) so the
     /// first narration doesn't pay ~100 ms of view construction on the main
@@ -164,13 +164,15 @@ final class ReaderOverlayController: NSObject {
             movingTo = nil
             panel.animator().alphaValue = 1
         }
-        let start = dragStart ?? (mouse, panel.frame.origin)
+        // The fitted size, not the frame's: a resize still animating would
+        // otherwise freeze at its in-between size.
+        let start = dragStart ?? (mouse, panel.frame.origin, panel.contentView?.fittingSize ?? panel.frame.size)
         dragStart = ended ? nil : start
         // Through the animator, so a settle, slide-in or resize still running
         // can't snap the panel back from under the pointer.
         setFrameNow(panel, NSRect(origin: NSPoint(x: start.origin.x + mouse.x - start.mouse.x,
                                                   y: start.origin.y + mouse.y - start.mouse.y),
-                                  size: panel.frame.size))
+                                  size: start.size))
         guard ended, let screen = panelScreen else { return }
         // Let go partly off-screen: settle back inside, then remember the spot.
         let vis = screen.visibleFrame
@@ -196,8 +198,6 @@ final class ReaderOverlayController: NSObject {
     /// Hop to `screen` at the same relative spot: a quick fade rather than a
     /// slide across the gap between displays.
     private func move(to screen: NSScreen) {
-        // A drag SwiftUI dropped without onEnded: the button is up, so it's over.
-        if dragStart != nil, NSEvent.pressedMouseButtons & 1 == 0 { dragStart = nil }
         guard let panel, panel.isVisible, !hiding, dragStart == nil else { return }
         moveGeneration += 1
         let generation = moveGeneration

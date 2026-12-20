@@ -11,6 +11,9 @@ struct ReaderOverlayView: View {
 
     static let contentWidth: CGFloat = 340
 
+    /// Resets on end *and* on cancel, unlike onEnded, so a drag always ends.
+    @GestureState private var dragging = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
@@ -34,8 +37,9 @@ struct ReaderOverlayView: View {
         // (isMovableByWindowBackground never fires: SwiftUI eats the clicks.)
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .gesture(DragGesture(minimumDistance: 2)
-            .onChanged { _ in onDrag(false) }
-            .onEnded { _ in onDrag(true) })
+            .updating($dragging) { _, state, _ in state = true }
+            .onChanged { _ in onDrag(false) })
+        .onChange(of: dragging) { _, isDragging in if !isDragging { onDrag(true) } }
         .shadow(color: .black.opacity(0.28), radius: 22, y: 10)
         .padding(24)   // breathing room so the shadow isn't clipped
         .animation(.easeInOut(duration: 0.2), value: session.currentIndex)
