@@ -96,9 +96,9 @@ final class Narrator: ObservableObject {
             return result.speech
         }, player: sectionPlayer, defaults: .standard)
         sessionRef = session
-        session.onFailure = { [weak self] message in
+        session.onErrorChange = { [weak self] message in
             self?.readingFailure = message
-            self?.onStatus?("Reading failed. Check Settings → Reading.")
+            self?.onStatus?(message == nil ? "Reading…" : "Reading failed. Check Settings → Reading.")
         }
         session.onFinished = { [weak self, weak session] in
             guard let self, let session else { return }

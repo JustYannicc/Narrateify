@@ -36,7 +36,9 @@ final class ReadingSettings: ObservableObject {
         let stored = migration.profiles
         let migrated = d.bool(forKey: Keys.plainEdgeVoices) ? stored : stored.map(Self.migratingToPlainEdgeVoices)
         var replacements = migration.replacements
-        if legacyProvider && data == nil {
+        // v2 can still have v1's provider key and no saved profile until
+        // the first edit. Its Edge migration flag proves it ran already.
+        if legacyProvider && data == nil && d.object(forKey: Keys.plainEdgeVoices) == nil {
             // v1 had a single provider. Don't introduce a new online service.
             profiles = Self.initialLanguages().map { language in
                 let local = SpeechMigration.localRoute(for: language)

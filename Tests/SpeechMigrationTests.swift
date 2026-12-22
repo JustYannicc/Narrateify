@@ -75,6 +75,27 @@ final class SpeechMigrationTests: XCTestCase {
         XCTAssertEqual(result.profiles?.first?.routes.map(\.id), ["edge:custom", "supertonic:F2", "apple:saved"])
     }
 
+    func testStaleV1ProviderDoesNotReplaceV2Defaults() throws {
+        let defaults = try isolatedDefaults()
+        defaults.set("openAI", forKey: "ttsProvider")
+        defaults.set(true, forKey: "migratedToPlainEdgeVoices")
+        let settings = ReadingSettings(defaults: defaults)
+        XCTAssertEqual(settings.profiles, ReadingSettings.initialLanguages().map(ReadingSettings.defaultProfile))
+        XCTAssertNil(defaults.data(forKey: "readingProfiles.v1"))
+        XCTAssertNil(defaults.string(forKey: "ttsProvider"))
+    }
+
+    func testPaidFallbackDefersToLocalWithoutReorderingFreeVoices() {
+        let data = Data("""
+        [{"language":{"code":"en-US"},"routes":[{"engine":"openAI","voiceID":"alloy"},
+          {"engine":"elevenLabs","voiceID":"paid"},{"engine":"edge","voiceID":"custom"},
+          {"engine":"supertonic","voiceID":"F2"},{"engine":"apple","voiceID":"saved"}]}]
+        """.utf8)
+        let result = SpeechMigration(data: data, appleVoice: { _ in "default" })
+        XCTAssertEqual(result.profiles?.first?.routes.map(\.id),
+                       ["edge:custom", "supertonic:F2", "apple:saved", "elevenLabs:paid"])
+    }
+
     func testMissingAppleLanguageUsesLocalModelWithoutAddingCloud() throws {
         let data = Data("""
         [{"language":{"code":"et-EE"},"routes":[{"engine":"openAI","voiceID":"nova"}]}]

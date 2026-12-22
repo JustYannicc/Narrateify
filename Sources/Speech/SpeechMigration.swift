@@ -47,8 +47,10 @@ struct SpeechMigration {
                 let paid = routes[index...].firstIndex { $0.engine.isCloudPaid } ?? routes.endIndex
                 if let existing = routes.firstIndex(where: { $0.engine == local.engine }) {
                     if existing > paid {
-                        let route = routes.remove(at: existing)
-                        routes.insert(route, at: paid)
+                        // Move the paid route, not the local voice, so
+                        // earlier free choices keep their relative order.
+                        let fallback = routes.remove(at: paid)
+                        routes.insert(fallback, at: existing)
                     }
                 } else {
                     routes.insert(local, at: paid)
