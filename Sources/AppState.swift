@@ -99,17 +99,10 @@ final class AppState: ObservableObject {
             history.prune(maxItems: historyLimit)
         }
     }
-    // OpenAI (cloud) settings.
+    // Optional translation only.
     @Published var openAIKey: String {
         didSet { Keychain.set(openAIKey, account: "openAIKey") }
     }
-    @Published var openAIVoice: String {
-        didSet { UserDefaults.standard.set(openAIVoice, forKey: "openAIVoice") }
-    }
-    @Published var openAIModel: String {
-        didSet { UserDefaults.standard.set(openAIModel, forKey: "openAIModel") }
-    }
-
     // MARK: Runtime state
     @Published var status: String = "Ready"
     /// A narration is on screen / playing.
@@ -159,8 +152,6 @@ final class AppState: ObservableObject {
         launchAtLogin = (SMAppService.mainApp.status == .enabled)
         openAIKey   = Keychain.migratingValue(account: "openAIKey",
                                               legacyDefaultsKey: "openAIKey")
-        openAIVoice = d.string(forKey: "openAIVoice") ?? "alloy"
-        openAIModel = d.string(forKey: "openAIModel") ?? "gpt-4o-mini-tts"
         clipboardWatch = d.object(forKey: "clipboardWatch") as? Bool ?? false
         monthlyBudget = d.object(forKey: "monthlyBudget") as? Double ?? 0
         cleanText = d.object(forKey: "cleanText") as? Bool ?? true
@@ -655,9 +646,6 @@ final class AppState: ObservableObject {
                 .init(apiKey: apiKey, modelId: modelId, settings: voiceSettings, voices: voices,
                       defaultVoice: voiceId, loadVoices: { [unowned self] in await self.loadVoices() })
             },
-            OpenAISpeechEngine { [unowned self] in
-                .init(apiKey: openAIKey, model: openAIModel, defaultVoice: openAIVoice)
-            },
             qwen3Engine,
             kokoroEngine,
         ])
@@ -724,20 +712,13 @@ final class AppState: ObservableObject {
                 let c = Pricing.credits(characters: chars, modelId: modelId)
                 credits += c
                 cost += Pricing.cost(credits: c, pricePerThousand: pricePerThousand)
-            case .openAI:
-                cost += Double(chars) / 1000 * OpenAIClient.pricePerThousand(model: openAIModel)
             default:
                 break
             }
         }
         guard let main = share.max(by: { $0.value < $1.value })?.key,
               let route = summary.parts.first(where: { $0.route.engine == main })?.route else { return }
-        let model: String
-        switch main {
-        case .elevenLabs: model = modelId
-        case .openAI: model = openAIModel
-        default: model = main.rawValue
-        }
+        let model = main == .elevenLabs ? modelId : main.rawValue
         do {
             _ = try history.save(audio: summary.audio, text: summary.text, engine: main.engineName,
                                  voiceId: route.voiceID, voiceName: VoiceNames.display(route),

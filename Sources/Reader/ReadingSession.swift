@@ -44,6 +44,7 @@ final class ReadingSession: ObservableObject {
 
     /// Natural end of the last section (not called for stop()).
     var onFinished: (() -> Void)?
+    var onFailure: ((String) -> Void)?
 
     private let pipeline: SectionPipeline
     private let player: SectionPlayback
@@ -224,7 +225,7 @@ final class ReadingSession: ObservableObject {
             updateHighlight()
             startTicker()
         } catch {
-            self.error = error.localizedDescription
+            reportFailure("Couldn’t play audio: \(error.localizedDescription)")
             isPlaying = false
         }
     }
@@ -246,9 +247,14 @@ final class ReadingSession: ObservableObject {
         playCurrentIfReady()
     }
 
+    private func reportFailure(_ message: String) {
+        error = message
+        onFailure?(message)
+    }
+
     private func sectionFailed(_ i: Int, _ err: Error) {
         guard active, i == currentIndex else { return }   // prefetch failures surface on arrival
-        error = "Couldn't read section \(i + 1): \(err.localizedDescription) — skipped."
+        reportFailure("Couldn't read section \(i + 1): \(err.localizedDescription)")
         advance()
     }
 
@@ -262,8 +268,8 @@ final class ReadingSession: ObservableObject {
     /// Move to the next playable section, skipping known failures.
     private func advance() {
         var j = currentIndex + 1
-        while j < sections.count, pipeline.hasFailed(j) {
-            error = "Couldn't read section \(j + 1) — skipped."
+        while j < sections.count, let failure = pipeline.failure(at: j) {
+            reportFailure("Couldn't read section \(j + 1): \(failure.localizedDescription)")
             j += 1
         }
         if j < sections.count { go(to: j, explicit: false) } else { finish() }

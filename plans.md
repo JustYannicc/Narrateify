@@ -18,7 +18,6 @@ to History.
   engine and plays it via `AudioController.load(data:)` (no history write).
 - **ElevenLabs** uses the voice's free hosted `preview_url` when available
   (added `previewURL` to `ElevenLabsClient.Voice`), falling back to synthesis.
-- **OpenAI** synthesizes a brief sample (tiny cost).
 - **Kokoro / Chatterbox** synthesize locally when their server is running;
   otherwise the status line prompts the user to start it.
 - `isPreviewing` drives a spinner and disables the button while in flight.
@@ -199,8 +198,7 @@ quality-of-life refinements. All build green; new logic helpers are unit-tested
 10. **Cross-chunk streaming seek** — the stream player now tracks each chunk's
     timeline and rebuilds the queue to scrub across any synthesized part. Files:
     `AudioController.swift`.
-11. **OpenAI cost accuracy** — `gpt-4o-mini-tts` is now estimated from audio
-    minutes (it bills on tokens), not characters. Files: `TTSProvider.swift`, `AppState.swift`.
+11. **OpenAI speech retired** — existing recordings keep their original cost estimates.
 12. **Clipboard-watch power guard** — the poll loop suspends in Low Power Mode and
     resumes when it turns off. Files: `AppState.swift`.
 13. **History storage controls** — optional AAC/m4a compression for WAV-engine

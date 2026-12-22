@@ -28,7 +28,7 @@ final class SectionPipeline {
     private let synthesize: Synthesize
     private var audio: [Int: SynthesizedSpeech] = [:]
     private var decoded: [Int: DecodedSection] = [:]
-    private var failed: Set<Int> = []
+    private var failed: [Int: Error] = [:]
     private var jobs: [Int: Job] = [:]
     private var nextJobID = 0
     private var playhead: Int?          // nil = inactive, schedule nothing
@@ -55,14 +55,14 @@ final class SectionPipeline {
         return live
     }
     func speech(at i: Int) -> SynthesizedSpeech? { audio[i] }
-    func hasFailed(_ i: Int) -> Bool { failed.contains(i) }
+    func failure(at i: Int) -> Error? { failed[i] }
     var cachedAudioIndices: Set<Int> { Set(audio.keys) }
     var inFlightIndices: Set<Int> { Set(jobs.keys) }
 
     // MARK: Scheduling
 
     /// Forget a failure so the next schedule retries it (explicit user visit).
-    func clearFailure(_ i: Int) { failed.remove(i) }
+    func clearFailure(_ i: Int) { failed[i] = nil }
 
     /// The playhead moved (or something finished): cancel out-of-window work,
     /// make sure the playhead section is coming, then prefetch.
@@ -107,7 +107,7 @@ final class SectionPipeline {
     // MARK: Jobs
 
     private func needsWork(_ i: Int) -> Bool {
-        decoded[i] == nil && jobs[i] == nil && !failed.contains(i)
+        decoded[i] == nil && jobs[i] == nil && failed[i] == nil
     }
 
     private func startJob(_ i: Int) {
@@ -160,8 +160,10 @@ final class SectionPipeline {
             decoded[i] = section
             onReady?(i)
         case .failure(let err):
-            if err is CancellationError || (err as? URLError)?.code == .cancelled { break }
-            failed.insert(i)
+            // Stopped or superseded jobs already failed the id guard.
+            // A live request cancelled by its provider must not retry forever.
+            failed[i] = err
+            audio[i] = nil
             onFailed?(i, err)
         }
         // Callbacks may have moved the playhead (and rescheduled); only

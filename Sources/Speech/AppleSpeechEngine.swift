@@ -65,56 +65,14 @@ final class AppleSpeechEngine: SpeechEngine {
             .appendingPathComponent("narrateify-apple-\(UUID().uuidString).wav")
         defer { try? FileManager.default.removeItem(at: url) }
 
-        // Markers report positions as BYTE offsets into the PCM stream (verified:
-        // treating them as samples overshoots the audio ~4× for Float32 mono);
-        // convert once the buffer format is known.
-        var marks: [(range: NSRange, byte: Int)] = []
-        var bytesPerSecond: Double = 22_050 * 4
-
-        let data: Data = try await withCheckedThrowingContinuation { cont in
-            var file: AVAudioFile?
-            var done = false
-            func finish(_ result: Swift.Result<Data, Error>) {
-                guard !done else { return }
-                done = true
-                file = nil
-                _ = synth   // keep the synthesizer alive until completion
-                cont.resume(with: result)
-            }
-            synth.write(utterance, toBufferCallback: { buffer in
-                guard let pcm = buffer as? AVAudioPCMBuffer else { return }
-                guard pcm.frameLength > 0 else {
-                    file = nil
-                    let data = (try? Data(contentsOf: url)) ?? Data()
-                    finish(data.isEmpty ? .failure(SpeechEngineError.synthesisFailed("Apple TTS produced no audio"))
-                                        : .success(data))
-                    return
-                }
-                do {
-                    if file == nil {
-                        let bytesPerFrame = Double(pcm.format.streamDescription.pointee.mBytesPerFrame)
-                        bytesPerSecond = pcm.format.sampleRate * max(1, bytesPerFrame)
-                        file = try AVAudioFile(forWriting: url, settings: pcm.format.settings,
-                                               commonFormat: pcm.format.commonFormat,
-                                               interleaved: pcm.format.isInterleaved)
-                    }
-                    try file?.write(from: pcm)
-                } catch {
-                    finish(.failure(SpeechEngineError.synthesisFailed(error.localizedDescription)))
-                }
-            }, toMarkerCallback: { markers in
-                for m in markers where m.mark == .word {
-                    marks.append((m.textRange, m.byteSampleOffset))
-                }
-            })
+        // Keep the synthesizer alive until completion, including when the
+        // framework drops its callbacks without delivering a final buffer.
+        defer { withExtendedLifetime(synth) {} }
+        return try await withCheckedThrowingContinuation { continuation in
+            let writer = AppleSpeechWriter(url: url, continuation: continuation)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 20) { writer.timeout() }
+            synth.write(utterance, toBufferCallback: writer.write, toMarkerCallback: writer.mark)
         }
-
-        let words = marks.enumerated().map { i, m -> WordTiming in
-            let start = Double(m.byte) / bytesPerSecond
-            let end = i + 1 < marks.count ? Double(marks[i + 1].byte) / bytesPerSecond : start + 0.3
-            return WordTiming(range: m.range, start: start, duration: max(0.05, end - start))
-        }
-        return SynthesizedSpeech(audio: data, fileExtension: "wav", words: words)
     }
 
     private static func matches(_ voice: AVSpeechSynthesisVoice, _ language: ReadingLanguage) -> Bool {
@@ -123,5 +81,76 @@ final class AppleSpeechEngine: SpeechEngine {
         let id = voice.identifier
         guard !id.contains("speech.synthesis.voice"), !id.hasPrefix("com.apple.eloquence") else { return false }
         return language.matches(localeTag: voice.language)
+    }
+}
+
+/// Audio, marker and timeout callbacks can arrive on different queues.
+/// Only the first terminal event may close the file and resume the reader.
+private final class AppleSpeechWriter: @unchecked Sendable {
+    private let lock = NSLock()
+    private let url: URL
+    private var continuation: CheckedContinuation<SynthesizedSpeech, Error>?
+    private var file: AVAudioFile?
+    private var marks: [(range: NSRange, byte: Int)] = []
+    private var bytesPerSecond: Double = 0
+
+    init(url: URL, continuation: CheckedContinuation<SynthesizedSpeech, Error>) {
+        self.url = url
+        self.continuation = continuation
+    }
+
+    func mark(_ markers: [AVSpeechSynthesisMarker]) {
+        lock.withLock {
+            guard continuation != nil else { return }
+            for m in markers where m.mark == .word {
+                marks.append((m.textRange, m.byteSampleOffset))
+            }
+        }
+    }
+
+    func timeout() {
+        lock.withLock { fail("Apple speech timed out. Try another voice in Settings → Reading.") }
+    }
+
+    func write(_ buffer: AVAudioBuffer) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard continuation != nil else { return }
+        guard let pcm = buffer as? AVAudioPCMBuffer else { return fail("Unexpected Apple audio format") }
+        do {
+            // macOS 27 sends a single frame at the end, older versions send zero.
+            if pcm.frameLength <= 1 {
+                guard file != nil else { return fail("Apple returned no audio") }
+                file = nil
+                let data = try Data(contentsOf: url)
+                guard !data.isEmpty else { return fail("Apple returned no audio") }
+                continuation?.resume(returning: SynthesizedSpeech(audio: data, fileExtension: "wav", words: words))
+                continuation = nil
+                return
+            }
+            if file == nil {
+                bytesPerSecond = pcm.format.sampleRate * Double(pcm.format.streamDescription.pointee.mBytesPerFrame)
+                file = try AVAudioFile(forWriting: url, settings: pcm.format.settings,
+                                       commonFormat: pcm.format.commonFormat, interleaved: pcm.format.isInterleaved)
+            }
+            try file?.write(from: pcm)
+        } catch {
+            fail(error.localizedDescription)
+        }
+    }
+
+    private func fail(_ message: String) {
+        file = nil
+        continuation?.resume(throwing: SpeechEngineError.synthesisFailed(message))
+        continuation = nil
+    }
+
+    // Marker offsets are bytes into the PCM stream.
+    private var words: [WordTiming] {
+        marks.enumerated().map { i, m in
+            let start = Double(m.byte) / bytesPerSecond
+            let end = i + 1 < marks.count ? Double(marks[i + 1].byte) / bytesPerSecond : start + 0.3
+            return WordTiming(range: m.range, start: start, duration: max(0.05, end - start))
+        }
     }
 }

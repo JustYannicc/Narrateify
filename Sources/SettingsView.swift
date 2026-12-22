@@ -39,7 +39,7 @@ struct CloudView: View {
     var body: some View {
         Form {
             Section {
-                Text("Optional. Add a key, then put the engine into a language's chain under Reading. Voices are picked there.")
+                Text("To use ElevenLabs, add a key here and choose a voice in Settings → Reading.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("ElevenLabs") {
@@ -64,13 +64,9 @@ struct CloudView: View {
                         .frame(width: 90)
                 }
             }
-            Section("OpenAI") {
+            Section("OpenAI translation") {
                 SecureField("API Key", text: $state.openAIKey)
-                Picker("Model", selection: $state.openAIModel) {
-                    ForEach(OpenAIClient.models, id: \.id) { Text($0.label).tag($0.id) }
-                }
-                Text(String(format: "≈ $%.3f per 1,000 characters. The key is also used for Translation.",
-                            OpenAIClient.pricePerThousand(model: state.openAIModel)))
+                Text("Only used when Translate before narrating is on in Settings → General.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

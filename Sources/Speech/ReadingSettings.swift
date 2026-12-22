@@ -10,33 +10,49 @@ final class ReadingSettings: ObservableObject {
     @Published var profiles: [LanguageProfile] { didSet { persist() } }
     /// Keep local models loaded between narrations (instant start, costs RAM).
     @Published var keepModelsWarm: Bool {
-        didSet { UserDefaults.standard.set(keepModelsWarm, forKey: Keys.warm) }
+        didSet { defaults.set(keepModelsWarm, forKey: Keys.warm) }
     }
     /// When not kept warm, unload local models after this many idle minutes.
     @Published var unloadAfterMinutes: Int {
-        didSet { UserDefaults.standard.set(unloadAfterMinutes, forKey: Keys.unload) }
+        didSet { defaults.set(unloadAfterMinutes, forKey: Keys.unload) }
     }
 
     var languages: [ReadingLanguage] { profiles.map(\.language) }
 
+    private let defaults: UserDefaults
     private enum Keys {
+        static let notice = "retiredSpeechNotice"
         static let profiles = "readingProfiles.v1"
         static let warm = "keepModelsWarm"
         static let unload = "unloadModelsAfterMinutes"
         static let plainEdgeVoices = "migratedToPlainEdgeVoices"
     }
 
-    init() {
-        let d = UserDefaults.standard
-        let stored = d.data(forKey: Keys.profiles)
-            .flatMap { try? JSONDecoder().decode([LanguageProfile].self, from: $0) }
-        let migrated = stored.map(Self.migratingToPlainEdgeVoices)
+    init(defaults d: UserDefaults = .standard) {
+        defaults = d
+        let migration = SpeechMigration(data: d.data(forKey: Keys.profiles))
+        let stored = migration.profiles
+        let migrated = d.bool(forKey: Keys.plainEdgeVoices) ? stored : stored.map(Self.migratingToPlainEdgeVoices)
         profiles = migrated ?? Self.initialLanguages().map(Self.defaultProfile)
-        d.set(true, forKey: Keys.plainEdgeVoices)   // fresh installs start plain already
+        d.set(true, forKey: Keys.plainEdgeVoices)
         keepModelsWarm = d.object(forKey: Keys.warm) as? Bool ?? true
         unloadAfterMinutes = d.object(forKey: Keys.unload) as? Int ?? 10
-        if migrated != stored { persist() }   // didSet doesn't run in init
+
+        let changed = stored != nil && !migration.replacements.isEmpty
+        if changed || d.string(forKey: "openAIModel") != nil || d.string(forKey: "openAIVoice") != nil {
+            let engines = changed ? Set(migration.replacements.map(\.rawValue)).sorted() : []
+            d.set(engines, forKey: Keys.notice)
+            d.removeObject(forKey: "openAIModel")
+            d.removeObject(forKey: "openAIVoice")
+        }
+        if changed || migrated != stored { persist() }
     }
+
+    // Keep the notice across a quit between migration and presentation.
+    var speechNotice: [SpeechEngineKind]? {
+        defaults.stringArray(forKey: Keys.notice)?.compactMap(SpeechEngineKind.init(rawValue:))
+    }
+    func dismissSpeechNotice() { defaults.removeObject(forKey: Keys.notice) }
 
     func profile(for language: ReadingLanguage) -> LanguageProfile {
         profiles.first { $0.language == language } ?? Self.defaultProfile(language)
@@ -54,7 +70,7 @@ final class ReadingSettings: ObservableObject {
 
     private func persist() {
         if let data = try? JSONEncoder().encode(profiles) {
-            UserDefaults.standard.set(data, forKey: Keys.profiles)
+            defaults.set(data, forKey: Keys.profiles)
         }
     }
 
@@ -113,8 +129,7 @@ final class ReadingSettings: ObservableObject {
     ]
 
     private static func migratingToPlainEdgeVoices(_ profiles: [LanguageProfile]) -> [LanguageProfile] {
-        guard !UserDefaults.standard.bool(forKey: Keys.plainEdgeVoices) else { return profiles }
-        return profiles.map { profile in
+        profiles.map { profile in
             var p = profile
             for i in p.routes.indices where p.routes[i].engine == .edge
                 && oldDefaultEdgeVoices.contains(p.routes[i].voiceID) {

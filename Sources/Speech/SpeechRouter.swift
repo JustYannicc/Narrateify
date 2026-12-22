@@ -111,12 +111,13 @@ final class SpeechRouter {
                 let speech = try await engine.synthesize(section.text,
                                                          language: section.language,
                                                          voiceID: route.voiceID, live: live)
+                guard !speech.audio.isEmpty else {
+                    throw SpeechEngineError.synthesisFailed("\(route.engine.shortName) returned no audio")
+                }
                 if benchedUntil.removeValue(forKey: route.engine) != nil {
                     onHealthChange?(route.engine, true)
                 }
                 return Result(speech: speech, route: route, failures: failures)
-            } catch is CancellationError {
-                throw CancellationError()
             } catch {
                 // A skipped/stopped section cancels its request; that says
                 // nothing about the engine's health.

@@ -300,6 +300,20 @@ final class ReaderSessionTests: XCTestCase {
         XCTAssertEqual(player.played.last, 0)
     }
 
+    func testProviderCancellationDoesNotSpinOnTheSameSection() async throws {
+        var attempts = 0
+        let s = ReadingSession(sections: makeSections(1), synthesize: { _, _ in
+            attempts += 1
+            throw CancellationError()
+        }, player: player, defaults: .standard)
+        var failure: String?
+        s.onFailure = { failure = $0 }
+        s.start()
+        try await waitUntil("session ended") { s.finished }
+        XCTAssertEqual(attempts, 1)
+        XCTAssertNotNil(failure)
+    }
+
     func testPrefetchFailureIsSkippedWithError() async throws {
         let s = try await started(4, ready: 1)
         try await waitUntil("1 prefetching") { self.synth.waiting == [1] }

@@ -32,6 +32,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in OnboardingWindow.showIfNeeded() }
         }
 
+        Task { @MainActor in showSpeechChangeIfNeeded() }
+
         // Warm the engines (Edge voice list, Supertonic model if kept loaded)
         // so the first shortcut press reads immediately.
         Task { @MainActor in AppState.shared.warmUpEngines() }
@@ -73,6 +75,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Quietly check GitHub for a newer release in the background.
         Task { @MainActor in await AppState.shared.updateChecker.check() }
+    }
+
+    @MainActor
+    private func showSpeechChangeIfNeeded() {
+        let state = AppState.shared
+        let settings = state.narrator.settings
+        guard let engines = settings.speechNotice else { return }
+        let detail = engines.isEmpty ? "Your reading voices are unchanged."
+            : "Saved OpenAI voices now use " + engines.map(\.shortName).joined(separator: " and ") + "."
+        let alert = NSAlert()
+        alert.messageText = "OpenAI speech is no longer available"
+        alert.informativeText = detail + " You can change voices in Settings → Reading. Translation still works."
+        let needsModel = engines.contains(.supertonic) && !state.supertonic.isInstalled
+        if needsModel {
+            alert.informativeText += " Some languages need the free Supertonic download."
+            alert.addButton(withTitle: "Download Supertonic")
+            alert.addButton(withTitle: "Later")
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        let response = alert.runModal()
+        settings.dismissSpeechNotice()
+        if needsModel && response == .alertFirstButtonReturn { state.supertonic.install() }
     }
 
     private func registerHotKeys() {
