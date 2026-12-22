@@ -317,6 +317,9 @@ final class ReaderSessionTests: XCTestCase {
             synth.complete(skip ? 1 : 0)
             try await waitUntil("output failure") { !s.isPlaying }
             XCTAssertTrue(reported?.contains("play audio") == true)
+            reported = nil   // dismiss the first error in the menu
+            s.togglePlayPause()
+            XCTAssertTrue(reported?.contains("play audio") == true)
             player.outputUnavailable = false
             s.togglePlayPause()
             player.endSection()
@@ -325,6 +328,19 @@ final class ReaderSessionTests: XCTestCase {
             if skip { XCTAssertTrue(reported?.contains("section 1") == true) }
             else { XCTAssertNil(reported) }
         }
+    }
+
+    func testNewPlaybackClearsOldWarningBeforeFinishing() async throws {
+        let s = session(1)
+        var warning: String? = "previous read failed"
+        s.onErrorChange = { warning = $0 }
+        s.start()
+        try await waitUntil("request") { self.synth.waiting.contains(0) }
+        XCTAssertNotNil(warning, "buffering alone doesn't confirm recovery")
+        synth.complete(0)
+        try await waitUntil("playing") { self.player.played == [0] }
+        XCTAssertNil(warning)
+        s.stop()
     }
 
     func testProviderCancellationDoesNotSpinOnTheSameSection() async throws {

@@ -36,9 +36,7 @@ final class ReadingSession: ObservableObject {
         }
     }
     /// Last synthesis/playback problem, human-readable. Cleared on explicit navigation.
-    @Published private(set) var error: String? {
-        didSet { if error != oldValue { onErrorChange?(error) } }
-    }
+    @Published private(set) var error: String?
     private var skippedSectionError: String?
     @Published private(set) var finished = false
     /// Caller-supplied note for the current section (e.g. "Supertonic · Edge
@@ -193,7 +191,7 @@ final class ReadingSession: ObservableObject {
         if explicit {
             pipeline.clearFailure(index)     // an explicit visit retries a failed section
             skippedSectionError = nil
-            error = nil
+            if error != nil { report(nil) }
         }
         player.stop()
         stopTicker()
@@ -223,14 +221,16 @@ final class ReadingSession: ObservableObject {
             } else if let live {
                 try player.playLive(live)
             }
-            error = skippedSectionError   // a playback retry succeeded
+            // A working player clears a previous output failure. Keep
+            // skipped sections visible without re-posting dismissed errors.
+            if skippedSectionError == nil || error != skippedSectionError { report(skippedSectionError) }
             loadedIndex = currentIndex
             loadedLive = live
             log.notice("playing section \(self.currentIndex) (\(live != nil ? "streaming" : "decoded", privacy: .public))")
             updateHighlight()
             startTicker()
         } catch {
-            self.error = "Couldn’t play audio: \(error.localizedDescription)"
+            report("Couldn’t play audio: \(error.localizedDescription)")
             isPlaying = false
         }
     }
@@ -252,9 +252,15 @@ final class ReadingSession: ObservableObject {
         playCurrentIfReady()
     }
 
+    // Each attempt matters, even if the user dismissed an identical error.
+    private func report(_ message: String?) {
+        error = message
+        onErrorChange?(message)
+    }
+
     private func reportSkippedSection(_ message: String) {
         skippedSectionError = message
-        error = message
+        report(message)
     }
 
     private func sectionFailed(_ i: Int, _ err: Error) {
