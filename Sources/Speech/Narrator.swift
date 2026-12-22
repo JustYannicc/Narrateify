@@ -38,14 +38,17 @@ final class Narrator: ObservableObject {
 
     private let router: SpeechRouter
     @Published private var currentFailure: String?
-    @Published private var earlierQueueFailure: String?
+    @Published private var earlierFailures: (count: Int, latest: String)?
     var readingFailure: String? {
-        currentFailure ?? earlierQueueFailure.map { "Earlier queue item: " + $0 }
+        guard let earlierFailures else { return currentFailure }
+        let count = earlierFailures.count
+        let summary = count == 1 ? "One earlier queue item failed." : "\(count) earlier queue items failed."
+        return summary + " " + (currentFailure ?? earlierFailures.latest)
     }
 
     func dismissReadingFailure() {
         if currentFailure != nil { currentFailure = nil }
-        else { earlierQueueFailure = nil }
+        else { earlierFailures = nil }
     }
 
     @Published var previewFailure: String?
@@ -90,10 +93,12 @@ final class Narrator: ObservableObject {
         guard !sections.isEmpty else { return }
         if continuingQueue {
             // A successful next item cannot recover a skipped item.
-            if let currentFailure { earlierQueueFailure = currentFailure }
+            if let currentFailure {
+                earlierFailures = ((earlierFailures?.count ?? 0) + 1, currentFailure)
+            }
             currentFailure = nil
         } else {
-            earlierQueueFailure = nil
+            earlierFailures = nil
         }
         let planned = Date()
         let routeLog = RouteLog()

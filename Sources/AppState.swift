@@ -207,8 +207,8 @@ final class AppState: ObservableObject {
 
         // Advance the reading queue (and clear Now Playing) when reading or a
         // History recording ends.
-        narrator.onFinished = { [weak self] in self?.handlePlaybackFinished() }
-        audio.onFinished = { [weak self] in self?.handlePlaybackFinished() }
+        narrator.onFinished = { [weak self] in self?.handlePlaybackFinished(continuingQueue: true) }
+        audio.onFinished = { [weak self] in self?.handlePlaybackFinished(continuingQueue: false) }
         // The reader's close button behaves like Stop (clears the queue too).
         ReaderOverlayController.shared.onClose = { [weak self] in self?.stop() }
 
@@ -397,17 +397,13 @@ final class AppState: ObservableObject {
         status = "Paused by sleep timer"
     }
 
-    private func playNextInQueue() {
-        guard !queue.isEmpty else { return }
-        let next = queue.removeFirst()
-        narrate(next.text, continuingQueue: true)
-    }
-
-    private func handlePlaybackFinished() {
+    private func handlePlaybackFinished(continuingQueue: Bool) {
         if queue.isEmpty {
             NowPlayingController.shared.clear()
         } else {
-            playNextInQueue()
+            // A History recording starts a fresh queue of readings.
+            let next = queue.removeFirst()
+            narrate(next.text, continuingQueue: continuingQueue)
         }
     }
 
