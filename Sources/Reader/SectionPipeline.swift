@@ -122,6 +122,8 @@ final class SectionPipeline {
         }
         let task = Task { [weak self] in
             do {
+                // Navigation can replace a prefetch before its task even starts.
+                try Task.checkCancellation()
                 let speech: SynthesizedSpeech
                 if let cached = self?.audio[i] {
                     speech = cached

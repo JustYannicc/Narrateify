@@ -45,7 +45,8 @@ rebuilt around fast engines, multilingual reading, and a section-based reader.
 ## Upgrading from OpenAI speech
 
 [OpenAI retires its speech models on January 6, 2027](https://developers.openai.com/api/docs/deprecations/#2026-10-01-text-to-speech-models).
-Narrateify replaces saved OpenAI speech routes with local voices and explains the change once.
+Narrateify removes saved OpenAI speech routes, keeps your free fallbacks in order, and explains the change once.
+It adds a local voice if needed. If macOS lacks a voice for your language, you may need to download one or install Supertonic.
 You can change voices in Settings → Reading. For scripts, remove the OpenAI engine and voice
 arguments to use your saved chain, or specify `--engine apple`. Existing recordings still play.
 

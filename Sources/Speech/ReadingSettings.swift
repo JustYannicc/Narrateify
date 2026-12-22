@@ -30,18 +30,31 @@ final class ReadingSettings: ObservableObject {
 
     init(defaults d: UserDefaults = .standard) {
         defaults = d
-        let migration = SpeechMigration(data: d.data(forKey: Keys.profiles))
+        let data = d.data(forKey: Keys.profiles)
+        let legacyProvider = d.string(forKey: "ttsProvider") == "openAI"
+        let migration = SpeechMigration(data: data)
         let stored = migration.profiles
         let migrated = d.bool(forKey: Keys.plainEdgeVoices) ? stored : stored.map(Self.migratingToPlainEdgeVoices)
-        profiles = migrated ?? Self.initialLanguages().map(Self.defaultProfile)
+        var replacements = migration.replacements
+        if legacyProvider && data == nil {
+            // v1 had a single provider. Don't introduce a new online service.
+            profiles = Self.initialLanguages().map { language in
+                let local = SpeechMigration.localRoute(for: language)
+                replacements.append(local.engine)
+                return LanguageProfile(language: language, routes: [local])
+            }
+        } else {
+            profiles = migrated ?? Self.initialLanguages().map(Self.defaultProfile)
+        }
         d.set(true, forKey: Keys.plainEdgeVoices)
         keepModelsWarm = d.object(forKey: Keys.warm) as? Bool ?? true
         unloadAfterMinutes = d.object(forKey: Keys.unload) as? Int ?? 10
 
-        let changed = stored != nil && !migration.replacements.isEmpty
-        if changed || d.string(forKey: "openAIModel") != nil || d.string(forKey: "openAIVoice") != nil {
-            let engines = changed ? Set(migration.replacements.map(\.rawValue)).sorted() : []
+        let changed = (stored != nil || data == nil) && !replacements.isEmpty
+        if changed || legacyProvider || d.string(forKey: "openAIModel") != nil || d.string(forKey: "openAIVoice") != nil {
+            let engines = changed ? Set(replacements.map(\.rawValue)).sorted() : []
             d.set(engines, forKey: Keys.notice)
+            if legacyProvider { d.removeObject(forKey: "ttsProvider") }
             d.removeObject(forKey: "openAIModel")
             d.removeObject(forKey: "openAIVoice")
         }

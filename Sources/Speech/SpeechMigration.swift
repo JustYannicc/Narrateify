@@ -15,6 +15,16 @@ struct SpeechMigration {
     private(set) var profiles: [LanguageProfile]?
     private(set) var replacements: [SpeechEngineKind] = []
 
+    static func localRoute(for language: ReadingLanguage,
+                           appleVoice: (ReadingLanguage) -> String? = AppleSpeechEngine.defaultVoice) -> VoiceRoute {
+        if let id = appleVoice(language) { return VoiceRoute(engine: .apple, voiceID: id) }
+        if SupertonicText.languageSet.contains(language.base) {
+            return VoiceRoute(engine: .supertonic, voiceID: SupertonicEngine.defaultVoiceID)
+        }
+        // macOS can gain voices later through System Settings.
+        return VoiceRoute(engine: .apple, voiceID: "")
+    }
+
     init(data: Data?, appleVoice: (ReadingLanguage) -> String? = AppleSpeechEngine.defaultVoice) {
         guard let data, let saved = try? JSONDecoder().decode([SavedProfile].self, from: data) else { return }
         var result: [LanguageProfile] = []
@@ -31,21 +41,19 @@ struct SpeechMigration {
                 }
             }
             if let index = retiredIndex {
-                let voice = appleVoice(profile.language)
-                let kind: SpeechEngineKind = voice == nil && SupertonicText.languageSet.contains(profile.language.base)
-                    ? .supertonic : .apple
-                replacements.append(kind)
-                // Keep an existing local voice at the earlier of the two
-                // positions. Never promote a paid or new online provider.
-                if let existing = routes.firstIndex(where: { $0.engine == kind }) {
-                    if existing > index {
+                let local = Self.localRoute(for: profile.language, appleVoice: appleVoice)
+                // Preserve the order of free fallbacks. Ensure there's a
+                // local option before a paid route takes the retired slot.
+                let paid = routes[index...].firstIndex { $0.engine.isCloudPaid } ?? routes.endIndex
+                if let existing = routes.firstIndex(where: { $0.engine == local.engine }) {
+                    if existing > paid {
                         let route = routes.remove(at: existing)
-                        routes.insert(route, at: index)
+                        routes.insert(route, at: paid)
                     }
                 } else {
-                    let id = kind == .apple ? (voice ?? "") : SupertonicEngine.defaultVoiceID
-                    routes.insert(VoiceRoute(engine: kind, voiceID: id), at: index)
+                    routes.insert(local, at: paid)
                 }
+                replacements.append(local.engine)
             }
             result.append(LanguageProfile(language: profile.language, routes: routes))
         }

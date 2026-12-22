@@ -143,6 +143,7 @@ final class Narrator: ObservableObject {
             sectionPlayer.shutdown()   // release the audio hardware while idle
         }
         if session.error == nil {
+            readingFailure = nil
             onStatus?(routeLog.fallbackNote.map { "Finished · " + $0 } ?? "Finished")
         }
         onFinished?()

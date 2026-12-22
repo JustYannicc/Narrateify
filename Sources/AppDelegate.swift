@@ -1,8 +1,10 @@
 import AppKit
+import SwiftUI
 import Carbon.HIToolbox
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
 
+    private var speechNoticeWindow: NSWindow?
     private let serviceProvider = ServiceProvider()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -82,21 +84,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let state = AppState.shared
         let settings = state.narrator.settings
         guard let engines = settings.speechNotice else { return }
-        let detail = engines.isEmpty ? "Your reading voices are unchanged."
-            : "Saved OpenAI voices now use " + engines.map(\.shortName).joined(separator: " and ") + "."
-        let alert = NSAlert()
-        alert.messageText = "OpenAI speech is no longer available"
-        alert.informativeText = detail + " You can change voices in Settings → Reading. Translation still works."
+        // A login launch must still serve hotkeys and the local API while
+        // the notice is on screen.
         let needsModel = engines.contains(.supertonic) && !state.supertonic.isInstalled
-        if needsModel {
-            alert.informativeText += " Some languages need the free Supertonic download."
-            alert.addButton(withTitle: "Download Supertonic")
-            alert.addButton(withTitle: "Later")
-        }
+        let missing = settings.profiles.filter { profile in
+            profile.routes.contains { $0.engine == .apple } && AppleSpeechEngine.defaultVoice(for: profile.language) == nil
+        }.map { $0.language.displayName }
+        let controller = NSHostingController(rootView: SpeechChangeNotice(
+            engines: engines, needsModel: needsModel, missingVoices: missing
+        ) { [weak self] download in
+            self?.speechNoticeWindow?.close()
+            self?.speechNoticeWindow = nil
+            if download { state.supertonic.install() }
+        })
+        let window = NSWindow(contentViewController: controller)
+        window.title = "Narrateify"
+        window.styleMask = [.titled]
+        window.isReleasedWhenClosed = false
+        window.setContentSize(controller.view.fittingSize)
+        speechNoticeWindow = window
+        window.center()
         NSApp.activate(ignoringOtherApps: true)
-        let response = alert.runModal()
+        window.makeKeyAndOrderFront(nil)
         settings.dismissSpeechNotice()
-        if needsModel && response == .alertFirstButtonReturn { state.supertonic.install() }
     }
 
     private func registerHotKeys() {
