@@ -186,6 +186,9 @@ final class NarratorTests: XCTestCase {
         narrator.onStatus = { status = $0 }
         narrator.read("First.", showOverlay: false)
         let first = try XCTUnwrap(narrator.session)
+        status = "Skipped 1 unreadable file(s)"
+        first.onErrorChange?(nil)
+        XCTAssertEqual(status, "Skipped 1 unreadable file(s)")
         first.onErrorChange?("First failed")
         narrator.read("Second.", showOverlay: false, continuingQueue: true)
         let second = try XCTUnwrap(narrator.session)

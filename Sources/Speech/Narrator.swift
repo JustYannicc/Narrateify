@@ -118,10 +118,17 @@ final class Narrator: ObservableObject {
             return result.speech
         }, player: sectionPlayer, defaults: .standard)
         sessionRef = session
+        // Dismissing the menu warning doesn't change playback state.
+        var recovering = false
         session.onErrorChange = { [weak self] message in
             guard let self else { return }
             self.currentFailure = message
-            self.onStatus?(message == nil ? "Reading…" : "Reading failed. Check Settings → Reading.")
+            if message != nil {
+                self.onStatus?("Reading failed. Check Settings → Reading.")
+            } else if recovering {
+                self.onStatus?("Reading…")
+            }
+            recovering = message != nil
         }
         session.onFinished = { [weak self, weak session] in
             guard let self, let session else { return }
