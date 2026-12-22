@@ -60,6 +60,14 @@ struct ReadingSettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .alert("Couldn't preview this voice", isPresented: Binding(
+            get: { narrator.previewFailure != nil },
+            set: { if !$0 { narrator.previewFailure = nil } }
+        )) {
+            Button("OK") {}
+        } message: {
+            Text(narrator.previewFailure ?? "")
+        }
     }
 }
 
@@ -90,7 +98,7 @@ private struct LanguageChainSection: View {
                 .fixedSize()
                 Spacer()
                 if let testResult {
-                    Text(testResult).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(testResult).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if testing { ProgressView().controlSize(.small) }
                 Button("Test") { runTest() }
@@ -247,7 +255,7 @@ enum VoiceNames {
             return EdgeVoice(shortName: route.voiceID, locale: locale).displayName
         case .supertonic:
             return SupertonicEngine.voices.first { $0.id == route.voiceID }?.name ?? route.voiceID
-        case .elevenLabs, .openAI, .qwen3, .kokoro:
+        case .elevenLabs, .qwen3, .kokoro:
             return route.voiceID
         }
     }

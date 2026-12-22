@@ -36,6 +36,7 @@ struct MenuBarIcon: View {
     private var active: Bool { state.isReading || state.audio.isPlaying }
 
     private var symbol: String {
+        if state.narrator.readingFailure != nil { return "exclamationmark.triangle.fill" }
         if active { return "waveform" }
         return (state.audio.hasAudio || state.isReading) ? "waveform.circle.fill" : "waveform"
     }

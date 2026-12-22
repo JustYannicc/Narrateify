@@ -99,17 +99,10 @@ final class AppState: ObservableObject {
             history.prune(maxItems: historyLimit)
         }
     }
-    // OpenAI (cloud) settings.
+    // Optional translation only.
     @Published var openAIKey: String {
         didSet { Keychain.set(openAIKey, account: "openAIKey") }
     }
-    @Published var openAIVoice: String {
-        didSet { UserDefaults.standard.set(openAIVoice, forKey: "openAIVoice") }
-    }
-    @Published var openAIModel: String {
-        didSet { UserDefaults.standard.set(openAIModel, forKey: "openAIModel") }
-    }
-
     // MARK: Runtime state
     @Published var status: String = "Ready"
     /// A narration is on screen / playing.
@@ -159,8 +152,6 @@ final class AppState: ObservableObject {
         launchAtLogin = (SMAppService.mainApp.status == .enabled)
         openAIKey   = Keychain.migratingValue(account: "openAIKey",
                                               legacyDefaultsKey: "openAIKey")
-        openAIVoice = d.string(forKey: "openAIVoice") ?? "alloy"
-        openAIModel = d.string(forKey: "openAIModel") ?? "gpt-4o-mini-tts"
         clipboardWatch = d.object(forKey: "clipboardWatch") as? Bool ?? false
         monthlyBudget = d.object(forKey: "monthlyBudget") as? Double ?? 0
         cleanText = d.object(forKey: "cleanText") as? Bool ?? true
@@ -216,8 +207,8 @@ final class AppState: ObservableObject {
 
         // Advance the reading queue (and clear Now Playing) when reading or a
         // History recording ends.
-        narrator.onFinished = { [weak self] in self?.handlePlaybackFinished() }
-        audio.onFinished = { [weak self] in self?.handlePlaybackFinished() }
+        narrator.onFinished = { [weak self] in self?.handlePlaybackFinished(continuingQueue: true) }
+        audio.onFinished = { [weak self] in self?.handlePlaybackFinished(continuingQueue: false) }
         // The reader's close button behaves like Stop (clears the queue too).
         ReaderOverlayController.shared.onClose = { [weak self] in self?.stop() }
 
@@ -406,17 +397,13 @@ final class AppState: ObservableObject {
         status = "Paused by sleep timer"
     }
 
-    private func playNextInQueue() {
-        guard !queue.isEmpty else { return }
-        let next = queue.removeFirst()
-        narrate(next.text)
-    }
-
-    private func handlePlaybackFinished() {
+    private func handlePlaybackFinished(continuingQueue: Bool) {
         if queue.isEmpty {
             NowPlayingController.shared.clear()
         } else {
-            playNextInQueue()
+            // A History recording starts a fresh queue of readings.
+            let next = queue.removeFirst()
+            narrate(next.text, continuingQueue: continuingQueue)
         }
     }
 
@@ -655,9 +642,6 @@ final class AppState: ObservableObject {
                 .init(apiKey: apiKey, modelId: modelId, settings: voiceSettings, voices: voices,
                       defaultVoice: voiceId, loadVoices: { [unowned self] in await self.loadVoices() })
             },
-            OpenAISpeechEngine { [unowned self] in
-                .init(apiKey: openAIKey, model: openAIModel, defaultVoice: openAIVoice)
-            },
             qwen3Engine,
             kokoroEngine,
         ])
@@ -672,7 +656,8 @@ final class AppState: ObservableObject {
 
     /// `choice` (local API) pins engine/voice/language and skips translation;
     /// `preprocessed` means the caller already cleaned (or chose not to).
-    func narrate(_ text: String, choice: VoiceChoice? = nil, preprocessed: Bool = false) {
+    func narrate(_ text: String, choice: VoiceChoice? = nil, preprocessed: Bool = false,
+                 continuingQueue: Bool = false) {
         // Remember the raw text so the clipboard watcher won't repeat it, then
         // clean it (markdown/URLs/abbreviations + pronunciation rules).
         lastClipboardText = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -683,7 +668,7 @@ final class AppState: ObservableObject {
         translationTask = nil
 
         guard translateEnabled, choice == nil else {
-            narrator.read(spoken, choice: choice, showOverlay: overlayEnabled)
+            narrator.read(spoken, choice: choice, showOverlay: overlayEnabled, continuingQueue: continuingQueue)
             startNowPlaying(String(spoken.prefix(80)))
             return
         }
@@ -696,7 +681,7 @@ final class AppState: ObservableObject {
                 let translated = try await Translator(apiKey: openAIKey, target: translateLanguage).translate(spoken)
                 // A newer narration or Stop superseded this one.
                 guard !Task.isCancelled else { return }
-                narrator.read(translated, language: target, showOverlay: overlayEnabled)
+                narrator.read(translated, language: target, showOverlay: overlayEnabled, continuingQueue: continuingQueue)
                 startNowPlaying(String(translated.prefix(80)))
             } catch {
                 if !Task.isCancelled { status = error.localizedDescription }
@@ -724,20 +709,13 @@ final class AppState: ObservableObject {
                 let c = Pricing.credits(characters: chars, modelId: modelId)
                 credits += c
                 cost += Pricing.cost(credits: c, pricePerThousand: pricePerThousand)
-            case .openAI:
-                cost += Double(chars) / 1000 * OpenAIClient.pricePerThousand(model: openAIModel)
             default:
                 break
             }
         }
         guard let main = share.max(by: { $0.value < $1.value })?.key,
               let route = summary.parts.first(where: { $0.route.engine == main })?.route else { return }
-        let model: String
-        switch main {
-        case .elevenLabs: model = modelId
-        case .openAI: model = openAIModel
-        default: model = main.rawValue
-        }
+        let model = main == .elevenLabs ? modelId : main.rawValue
         do {
             _ = try history.save(audio: summary.audio, text: summary.text, engine: main.engineName,
                                  voiceId: route.voiceID, voiceName: VoiceNames.display(route),

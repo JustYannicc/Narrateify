@@ -390,12 +390,25 @@ final class LocalAPI {
         return format
     }
 
-    private func engineKind(_ name: String) throws -> SpeechEngineKind {
-        let key = name.lowercased().replacingOccurrences(of: "-", with: "").replacingOccurrences(of: " ", with: "")
+    private func engineKey(_ name: String) -> String {
+        name.lowercased().replacingOccurrences(of: "-", with: "").replacingOccurrences(of: " ", with: "")
+    }
+
+    func engineKind(_ name: String) throws -> SpeechEngineKind {
+        let key = engineKey(name)
+        if key == "openai" {
+            throw APIError(400, "OpenAI speech has been retired. Choose apple or omit the engine and voice.")
+        }
         if let kind = SpeechEngineKind.allCases.first(where: {
             $0.rawValue.lowercased() == key || $0.shortName.lowercased() == key
         }) { return kind }
         throw APIError(400, "Unknown engine \"\(name)\". Engines: \(SpeechEngineKind.allCases.map(\.rawValue).joined(separator: ", "))")
+    }
+
+    // Voice names can contain colons. Only interpret a known engine prefix.
+    private func voicePrefix(_ prefix: String) throws -> SpeechEngineKind? {
+        if engineKey(prefix) == "openai" { return try engineKind(prefix) }
+        return try? engineKind(prefix)
     }
 
     /// "de" → de-DE (or whichever German the user reads), "en-GB" stays.
@@ -430,7 +443,7 @@ final class LocalAPI {
         }
         var voice = pick.voice?.trimmingCharacters(in: .whitespaces)
         if let v = voice, let colon = v.firstIndex(of: ":"),
-           let kind = try? engineKind(String(v[..<colon])) {   // "edge:de-DE-KatjaNeural"
+           let kind = try voicePrefix(String(v[..<colon])) {   // "edge:de-DE-KatjaNeural"
             if let engine, engine != kind {
                 throw APIError(400, "`engine` is \(engine.rawValue) but the voice is a \(kind.rawValue) voice")
             }

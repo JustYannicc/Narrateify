@@ -14,11 +14,13 @@ private final class FakePlayer: SectionPlayback {
     var onSectionEnd: (() -> Void)?
     private(set) var played: [Int] = []       // section IDs, in play order
     private(set) var streamed: [Int] = []     // section IDs started while still streaming
+    var outputUnavailable = false
     private(set) var paused = false
     private(set) var loaded: Int?
 
     func prepare() {}
     func play(_ section: DecodedSection, from time: TimeInterval) throws {
+        if outputUnavailable { throw SectionPlayerError.outputUnavailable("test") }
         played.append(section.sectionID)
         loaded = section.sectionID
         position = time
@@ -298,6 +300,61 @@ final class ReaderSessionTests: XCTestCase {
         s.togglePlayPause()                       // play after finishing → from the top
         XCTAssertEqual(s.currentIndex, 0)
         XCTAssertEqual(player.played.last, 0)
+    }
+
+    func testSuccessfulRetryClearsPlaybackErrorButKeepsSkippedSection() async throws {
+        for skip in [false, true] {
+            let s = session(skip ? 2 : 1)
+            var reported: String?
+            s.onErrorChange = { reported = $0 }
+            player.outputUnavailable = true
+            s.start()
+            try await waitUntil("first section") { self.synth.waiting.contains(0) }
+            if skip {
+                synth.fail(0)
+                try await waitUntil("second section") { self.synth.waiting.contains(1) }
+            }
+            synth.complete(skip ? 1 : 0)
+            try await waitUntil("output failure") { !s.isPlaying }
+            XCTAssertTrue(reported?.contains("play audio") == true)
+            reported = nil   // dismiss the first error in the menu
+            s.togglePlayPause()
+            XCTAssertTrue(reported?.contains("play audio") == true)
+            player.outputUnavailable = false
+            s.togglePlayPause()
+            player.endSection()
+            XCTAssertTrue(s.finished)
+            XCTAssertEqual(s.error, reported)
+            if skip { XCTAssertTrue(reported?.contains("section 1") == true) }
+            else { XCTAssertNil(reported) }
+        }
+    }
+
+    func testNewPlaybackClearsOldWarningBeforeFinishing() async throws {
+        let s = session(1)
+        var warning: String? = "previous read failed"
+        s.onErrorChange = { warning = $0 }
+        s.start()
+        try await waitUntil("request") { self.synth.waiting.contains(0) }
+        XCTAssertNotNil(warning, "buffering alone doesn't confirm recovery")
+        synth.complete(0)
+        try await waitUntil("playing") { self.player.played == [0] }
+        XCTAssertNil(warning)
+        s.stop()
+    }
+
+    func testProviderCancellationDoesNotSpinOnTheSameSection() async throws {
+        var attempts = 0
+        let s = ReadingSession(sections: makeSections(1), synthesize: { _, _ in
+            attempts += 1
+            throw CancellationError()
+        }, player: player, defaults: .standard)
+        var failure: String?
+        s.onErrorChange = { failure = $0 }
+        s.start()
+        try await waitUntil("session ended") { s.finished }
+        XCTAssertEqual(attempts, 1)
+        XCTAssertNotNil(failure)
     }
 
     func testPrefetchFailureIsSkippedWithError() async throws {

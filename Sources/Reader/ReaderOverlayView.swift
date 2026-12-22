@@ -88,7 +88,7 @@ struct ReaderOverlayView: View {
             .foregroundStyle(.secondary)
             .transition(.opacity)
         } else if let error = session.error {
-            Label("Skipped a section", systemImage: "exclamationmark.triangle.fill")
+            Label("Reading error", systemImage: "exclamationmark.triangle.fill")
                 .font(.caption)
                 .foregroundStyle(.orange)
                 .lineLimit(1)

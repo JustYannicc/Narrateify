@@ -37,13 +37,31 @@ final class Narrator: ObservableObject {
     var onStatus: ((String) -> Void)?
 
     private let router: SpeechRouter
+    @Published private var currentFailure: String?
+    @Published private var earlierFailures: (count: Int, latest: String)?
+    var readingFailure: String? {
+        guard let earlierFailures else { return currentFailure }
+        let count = earlierFailures.count
+        let summary = count == 1 ? "One earlier queue item failed." : "\(count) earlier queue items failed."
+        return summary + " " + (currentFailure ?? earlierFailures.latest)
+    }
+
+    func dismissReadingFailure() {
+        if currentFailure != nil { currentFailure = nil }
+        else { earlierFailures = nil }
+    }
+
+    @Published var previewFailure: String?
     private var previewPlayer: AVAudioPlayer?
     /// One audio engine for every narration: building and starting a fresh
     /// AVAudioEngine per keypress cost ~50 ms before the first word.
     private lazy var sectionPlayer = EngineSectionPlayer()
 
     /// Which route produced each section of one narration.
-    private final class RouteLog { var routes: [Int: VoiceRoute] = [:] }
+    private final class RouteLog {
+        var routes: [Int: VoiceRoute] = [:]
+        var fallbackNote: String?
+    }
 
     init(engines: [SpeechEngine]) {
         router = SpeechRouter(engines: engines)
@@ -67,12 +85,21 @@ final class Narrator: ObservableObject {
     /// Read `text`. Pass `language` when it's already known (translation
     /// output) to skip detection; `choice` pins an engine/voice (local API).
     func read(_ text: String, language: ReadingLanguage? = nil, choice: VoiceChoice? = nil,
-              showOverlay: Bool = true) {
+              showOverlay: Bool = true, continuingQueue: Bool = false) {
         let started = Date()
         stop()
         let language = language ?? choice?.language
         let sections = ReadingPlanner.plan(text, languages: language.map { [$0] } ?? settings.languages)
         guard !sections.isEmpty else { return }
+        if continuingQueue {
+            // A successful next item cannot recover a skipped item.
+            if let currentFailure {
+                earlierFailures = ((earlierFailures?.count ?? 0) + 1, currentFailure)
+            }
+            currentFailure = nil
+        } else {
+            earlierFailures = nil
+        }
         let planned = Date()
         let routeLog = RouteLog()
         log.notice("read: \(sections.count) sections, languages \(sections.map(\.language.code).joined(separator: ","), privacy: .public)")
@@ -85,10 +112,24 @@ final class Narrator: ObservableObject {
                                                           live: live)
             log.notice("section \(section.id) [\(section.language.code, privacy: .public)] → \(result.route.engine.rawValue, privacy: .public)/\(result.route.voiceID, privacy: .public) in \(Int(Date().timeIntervalSince(t0) * 1000)) ms (t+\(Int(Date().timeIntervalSince(started) * 1000)) ms), skipped \(result.failures.map { "\($0.0.engine.rawValue): \($0.1.localizedDescription)" }.joined(separator: "; "), privacy: .public)")
             routeLog.routes[section.id] = result.route
-            sessionRef?.setNote(self.note(for: result), for: section.id)
+            let note = self.note(for: result)
+            if !result.failures.isEmpty { routeLog.fallbackNote = note }
+            sessionRef?.setNote(note, for: section.id)
             return result.speech
         }, player: sectionPlayer, defaults: .standard)
         sessionRef = session
+        // Dismissing the menu warning doesn't change playback state.
+        var recovering = false
+        session.onErrorChange = { [weak self] message in
+            guard let self else { return }
+            self.currentFailure = message
+            if message != nil {
+                self.onStatus?("Reading failed. Check Settings → Reading.")
+            } else if recovering {
+                self.onStatus?("Reading…")
+            }
+            recovering = message != nil
+        }
         session.onFinished = { [weak self, weak session] in
             guard let self, let session else { return }
             self.finish(session, log: routeLog)
@@ -131,7 +172,10 @@ final class Narrator: ObservableObject {
             ReaderOverlayController.shared.hide()
             sectionPlayer.shutdown()   // release the audio hardware while idle
         }
-        onStatus?("Finished")
+        if session.error == nil {
+            currentFailure = nil
+            onStatus?(routeLog.fallbackNote.map { "Finished · " + $0 } ?? "Finished")
+        }
         onFinished?()
 
         // Save what was actually synthesized (skipped-over sections may be
@@ -212,10 +256,10 @@ final class Narrator: ObservableObject {
         do {
             let result = try await router.synthesize(section, profile: settings.profile(for: language))
             let ms = Int(Date().timeIntervalSince(t0) * 1000)
-            play(result.speech)
+            try play(result.speech)
             return "\(note(for: result)) · \(ms) ms"
         } catch {
-            return "Every engine failed: \(error.localizedDescription)"
+            return "Voice test failed: \(error.localizedDescription)"
         }
     }
 
@@ -261,17 +305,20 @@ final class Narrator: ObservableObject {
             let profile = LanguageProfile(language: language, routes: [route])
             let section = ReadingSection(id: 0, text: sample(for: language), language: language)
             do {
-                play(try await router.synthesize(section, profile: profile).speech)
+                try play(await router.synthesize(section, profile: profile).speech)
             } catch {
-                onStatus?(error.localizedDescription)
+                previewFailure = "\(route.engine.shortName): \(error.localizedDescription)"
             }
         }
     }
 
-    private func play(_ speech: SynthesizedSpeech) {
+    private func play(_ speech: SynthesizedSpeech) throws {
         previewPlayer?.stop()
-        previewPlayer = try? AVAudioPlayer(data: speech.audio)
-        previewPlayer?.play()
+        let player = try AVAudioPlayer(data: speech.audio)
+        guard player.duration > 0, player.play() else {
+            throw SectionPlayerError.outputUnavailable("Couldn't play the voice sample.")
+        }
+        previewPlayer = player
     }
 }
 
@@ -282,7 +329,6 @@ extension SpeechEngineKind {
         case .supertonic: return "Supertonic"
         case .apple: return "Apple"
         case .elevenLabs: return "ElevenLabs"
-        case .openAI: return "OpenAI"
         case .qwen3: return "Qwen3"
         case .kokoro: return "Kokoro"
         }
@@ -295,7 +341,6 @@ extension SpeechEngineKind {
         case .supertonic: return "Supertonic (local)"
         case .apple: return "Apple (built-in)"
         case .elevenLabs: return "ElevenLabs"
-        case .openAI: return "OpenAI"
         case .qwen3: return "Qwen3-TTS 1.7B (local)"
         case .kokoro: return "Kokoro v1.0 (local)"
         }

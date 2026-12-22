@@ -65,6 +65,7 @@ final class SpeechRouterTests: XCTestCase {
     private final class FakeEngine: SpeechEngine {
         let kind: SpeechEngineKind
         var error: SpeechEngineError?
+        var audio = Data([1])
         var calls = 0
         init(_ kind: SpeechEngineKind, error: SpeechEngineError? = nil) { self.kind = kind; self.error = error }
         func supports(_ language: ReadingLanguage) -> Bool { true }
@@ -72,7 +73,7 @@ final class SpeechRouterTests: XCTestCase {
         func synthesize(_ text: String, language: ReadingLanguage, voiceID: String) async throws -> SynthesizedSpeech {
             calls += 1
             if let error { throw error }
-            return SynthesizedSpeech(audio: Data([1]), fileExtension: "wav", words: [])
+            return SynthesizedSpeech(audio: audio, fileExtension: "wav", words: [])
         }
     }
 
@@ -116,6 +117,24 @@ final class SpeechRouterTests: XCTestCase {
         XCTAssertFalse(router.isBenched(.edge))
     }
 
+    func testEmptyAudioFallsThroughToNextEngine() async throws {
+        let edge = FakeEngine(.edge)
+        edge.audio = Data()
+        let router = SpeechRouter(engines: [edge, FakeEngine(.supertonic)])
+        let result = try await router.synthesize(section, profile: profile)
+        XCTAssertEqual(result.route.engine, .supertonic)
+        XCTAssertEqual(result.failures.count, 1)
+    }
+
+    func testMalformedPreviewReportsPlaybackError() async throws {
+        let narrator = Narrator(engines: [FakeEngine(.edge)])
+        narrator.preview(profile.routes[0], language: .germanDE)
+        for _ in 0..<100 where narrator.previewFailure == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(narrator.previewFailure?.contains("Edge") == true)
+    }
+
     func testThrowsWhenWholeChainFails() async {
         let router = SpeechRouter(engines: [FakeEngine(.edge, error: .serviceUnavailable("x")),
                                             FakeEngine(.supertonic, error: .notInstalled("model"))])
@@ -144,6 +163,54 @@ final class NarratorTests: XCTestCase {
         func synthesize(_ text: String, language: ReadingLanguage, voiceID: String) async throws -> SynthesizedSpeech {
             throw SpeechEngineError.synthesisFailed("not needed")
         }
+    }
+
+    func testFailureRemainsVisibleAfterReaderClosesWithoutOverlay() async throws {
+        let narrator = Narrator(engines: [InstantEngine()])
+        var statuses: [String] = []
+        narrator.onStatus = { statuses.append($0) }
+        let done = expectation(description: "session ended")
+        narrator.onFinished = { done.fulfill() }
+        let route = VoiceRoute(engine: .apple, voiceID: "test")
+        narrator.read("Hello.", choice: VoiceChoice(language: .englishUS, route: route, strict: true),
+                      showOverlay: false)
+        await fulfillment(of: [done], timeout: 3)
+        XCTAssertFalse(narrator.isActive)
+        XCTAssertTrue(narrator.readingFailure?.contains("not needed") == true)
+        XCTAssertFalse(statuses.contains("Finished"))
+    }
+
+    func testAutomaticQueueAdvanceKeepsPriorFailureAndRetryRestoresStatus() throws {
+        let narrator = Narrator(engines: [InstantEngine()])
+        var status = ""
+        narrator.onStatus = { status = $0 }
+        narrator.read("First.", showOverlay: false)
+        let first = try XCTUnwrap(narrator.session)
+        status = "Skipped 1 unreadable file(s)"
+        first.onErrorChange?(nil)
+        XCTAssertEqual(status, "Skipped 1 unreadable file(s)")
+        first.onErrorChange?("First failed")
+        narrator.read("Second.", showOverlay: false, continuingQueue: true)
+        let second = try XCTUnwrap(narrator.session)
+        second.onErrorChange?(nil)
+        XCTAssertEqual(narrator.readingFailure, "One earlier queue item failed. First failed")
+        second.onErrorChange?("Output failed")
+        narrator.dismissReadingFailure()
+        second.onErrorChange?(nil)
+        XCTAssertEqual(status, "Reading…")
+        XCTAssertEqual(narrator.readingFailure, "One earlier queue item failed. First failed")
+        second.onErrorChange?("Second failed")
+        narrator.read("Third.", showOverlay: false, continuingQueue: true)
+        let third = try XCTUnwrap(narrator.session)
+        third.onErrorChange?(nil)
+        XCTAssertEqual(narrator.readingFailure, "2 earlier queue items failed. Second failed")
+        narrator.dismissReadingFailure()
+        XCTAssertNil(narrator.readingFailure)
+        third.onErrorChange?("Old failure")
+        narrator.read("After History.", showOverlay: false, continuingQueue: false)
+        narrator.session?.onErrorChange?(nil)
+        XCTAssertNil(narrator.readingFailure)
+        narrator.stop()
     }
 
     /// A stopped session (and its cached audio) must be freed — the synthesize

@@ -15,6 +15,16 @@ struct MenuContent: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
 
+            if let message = state.narrator.readingFailure {
+                HStack(alignment: .top) {
+                    Text(message).font(.caption).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button { state.narrator.dismissReadingFailure() } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.borderless).accessibilityLabel("Dismiss reading error")
+                }
+            }
+
             if state.audio.hasAudio {
                 Divider().padding(.vertical, 2)
                 PlayerControls().environmentObject(state)

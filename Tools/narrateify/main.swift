@@ -24,7 +24,7 @@ USAGE
 
 VOICE OPTIONS
   --voice V       voice id or name ("de-DE-KatjaNeural", "edge:en-US-AvaNeural", "F1", "Anna")
-  --engine E      edge | supertonic | apple | elevenLabs | openAI | kokoro | qwen3 (tried first, chain follows)
+  --engine E      edge | supertonic | apple | elevenLabs | kokoro | qwen3 (tried first, chain follows)
   --model M       a local model from `narrateify models`: kokoro, qwen3-tts-1.7b (picks its engine)
   --language L    "en", "de-DE", … (skips detection)
   --strict        only that engine/voice, no fallback (the default for on-demand models: kokoro, qwen3)

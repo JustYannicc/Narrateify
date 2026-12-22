@@ -44,6 +44,17 @@ final class InterfaceSnapshotTests: XCTestCase {
         }
     }
 
+    func testSpeechSettings() throws {
+        try both("speech-change") {
+            SpeechChangeNotice(engines: [.apple, .supertonic], needsModel: true) { _ in }
+        }
+        try both("cloud") { CloudView().environmentObject(AppState.shared).frame(width: 620, height: 600) }
+        try both("engines") { EnginesView().environmentObject(AppState.shared).frame(width: 620, height: 900) }
+        try both("reading") {
+            ReadingSettingsView(narrator: AppState.shared.narrator).frame(width: 620, height: 800)
+        }
+    }
+
     func testMenuPanel() throws {
         try both("menu") { MenuContent().environmentObject(AppState.shared) }
     }

@@ -37,6 +37,8 @@ final class ReadingSession: ObservableObject {
     }
     /// Last synthesis/playback problem, human-readable. Cleared on explicit navigation.
     @Published private(set) var error: String?
+    private var skippedSectionError: String?
+    private var hasPlayed = false
     @Published private(set) var finished = false
     /// Caller-supplied note for the current section (e.g. "Supertonic · Edge
     /// unavailable"), shown subtly in the overlay. See `setNote(_:for:)`.
@@ -44,6 +46,7 @@ final class ReadingSession: ObservableObject {
 
     /// Natural end of the last section (not called for stop()).
     var onFinished: (() -> Void)?
+    var onErrorChange: ((String?) -> Void)?
 
     private let pipeline: SectionPipeline
     private let player: SectionPlayback
@@ -188,7 +191,8 @@ final class ReadingSession: ObservableObject {
         guard active, sections.indices.contains(index) else { return }
         if explicit {
             pipeline.clearFailure(index)     // an explicit visit retries a failed section
-            error = nil
+            skippedSectionError = nil
+            if error != nil { report(nil) }
         }
         player.stop()
         stopTicker()
@@ -218,13 +222,17 @@ final class ReadingSession: ObservableObject {
             } else if let live {
                 try player.playLive(live)
             }
+            // A working player clears a previous output failure. Keep
+            // skipped sections visible without re-posting dismissed errors.
+            if error != skippedSectionError || (!hasPlayed && error == nil) { report(skippedSectionError) }
+            hasPlayed = true
             loadedIndex = currentIndex
             loadedLive = live
             log.notice("playing section \(self.currentIndex) (\(live != nil ? "streaming" : "decoded", privacy: .public))")
             updateHighlight()
             startTicker()
         } catch {
-            self.error = error.localizedDescription
+            report("Couldn’t play audio: \(error.localizedDescription)")
             isPlaying = false
         }
     }
@@ -246,9 +254,20 @@ final class ReadingSession: ObservableObject {
         playCurrentIfReady()
     }
 
+    // Each attempt matters, even if the user dismissed an identical error.
+    private func report(_ message: String?) {
+        error = message
+        onErrorChange?(message)
+    }
+
+    private func reportSkippedSection(_ message: String) {
+        skippedSectionError = message
+        report(message)
+    }
+
     private func sectionFailed(_ i: Int, _ err: Error) {
         guard active, i == currentIndex else { return }   // prefetch failures surface on arrival
-        error = "Couldn't read section \(i + 1): \(err.localizedDescription) — skipped."
+        reportSkippedSection("Couldn't read section \(i + 1): \(err.localizedDescription)")
         advance()
     }
 
@@ -262,8 +281,8 @@ final class ReadingSession: ObservableObject {
     /// Move to the next playable section, skipping known failures.
     private func advance() {
         var j = currentIndex + 1
-        while j < sections.count, pipeline.hasFailed(j) {
-            error = "Couldn't read section \(j + 1) — skipped."
+        while j < sections.count, let failure = pipeline.failure(at: j) {
+            reportSkippedSection("Couldn't read section \(j + 1): \(failure.localizedDescription)")
             j += 1
         }
         if j < sections.count { go(to: j, explicit: false) } else { finish() }

@@ -48,7 +48,6 @@ enum SpeechEngineKind: String, Codable, CaseIterable, Identifiable {
     case supertonic
     case apple
     case elevenLabs
-    case openAI
     case qwen3
     case kokoro
 
@@ -60,7 +59,6 @@ enum SpeechEngineKind: String, Codable, CaseIterable, Identifiable {
         case .supertonic: return "Supertonic 3 (local)"
         case .apple:      return "Apple (built-in)"
         case .elevenLabs: return "ElevenLabs (cloud)"
-        case .openAI:     return "OpenAI (cloud)"
         case .qwen3:      return "Qwen3-TTS 1.7B (local, on demand)"
         case .kokoro:     return "Kokoro v1.0 (local, on demand)"
         }
@@ -75,7 +73,7 @@ enum SpeechEngineKind: String, Codable, CaseIterable, Identifiable {
     /// Engines a language's reading chain can use.
     static var chainable: [SpeechEngineKind] { allCases.filter { !$0.isOnDemand } }
     /// Bills per character and needs an API key.
-    var isCloudPaid: Bool { self == .elevenLabs || self == .openAI }
+    var isCloudPaid: Bool { self == .elevenLabs }
 }
 
 struct VoiceOption: Codable, Hashable, Identifiable {

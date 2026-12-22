@@ -14,7 +14,7 @@ rebuilt around fast engines, multilingual reading, and a section-based reader.
   - **Supertonic 3**: on-device and multilingual. It runs on the CPU through ONNX
     Runtime and needs about 120 MB of RAM while loaded (Core ML decoder on macOS 15+).
   - **Apple voices**: always available.
-  - **ElevenLabs** and **OpenAI**: optional.
+  - **ElevenLabs** is optional. The OpenAI key is only used for translation.
   - Kokoro and Chatterbox are gone. They needed a system Python and several GB of
     PyTorch, and Kokoro can't speak German anyway.
 - **Languages you read.** Pick the one or two languages you actually read. Only
@@ -41,6 +41,14 @@ rebuilt around fast engines, multilingual reading, and a section-based reader.
   - Local models can stay loaded or unload after N idle minutes.
 - **Engine cards** (Settings → Engines) show VoiceInk-style speed/quality
   ratings, RAM, disk and privacy. **Measure speed** times each engine on your Mac.
+
+## Upgrading from OpenAI speech
+
+[OpenAI retires its speech models on January 6, 2027](https://developers.openai.com/api/docs/deprecations/#2026-10-01-text-to-speech-models).
+Narrateify removes saved OpenAI speech routes, keeps your free fallbacks in order, and explains the change once.
+It adds a local voice if needed. If macOS lacks a voice for your language, you may need to download one or install Supertonic.
+You can change voices in Settings → Reading. For scripts, remove the OpenAI engine and voice
+arguments to use your saved chain, or specify `--engine apple`. Existing recordings still play.
 
 ## Hotkeys (customizable)
 
@@ -83,7 +91,7 @@ Voice options work on every command:
 | Option | What it does |
 |---|---|
 | `--voice` | Voice id or name: `de-DE-KatjaNeural`, `edge:en-US-AvaNeural`, `F1`, `Anna`. A voice pins the language. |
-| `--engine` | `edge`, `supertonic`, `apple`, `elevenLabs`, `openAI` or `qwen3`. |
+| `--engine` | `edge`, `supertonic`, `apple`, `elevenLabs`, `kokoro` or `qwen3`. |
 | `--model` | A local model from `narrateify models` (`qwen3-tts-1.7b`). Picks its engine. |
 | `--install` / `--fallback` | Download the model first if it's missing / allow falling back from an on-demand model. |
 | `--language` | Skips language detection. |
