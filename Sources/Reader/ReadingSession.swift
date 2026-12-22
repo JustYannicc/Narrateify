@@ -38,6 +38,7 @@ final class ReadingSession: ObservableObject {
     /// Last synthesis/playback problem, human-readable. Cleared on explicit navigation.
     @Published private(set) var error: String?
     private var skippedSectionError: String?
+    private var hasPlayed = false
     @Published private(set) var finished = false
     /// Caller-supplied note for the current section (e.g. "Supertonic · Edge
     /// unavailable"), shown subtly in the overlay. See `setNote(_:for:)`.
@@ -223,7 +224,8 @@ final class ReadingSession: ObservableObject {
             }
             // A working player clears a previous output failure. Keep
             // skipped sections visible without re-posting dismissed errors.
-            if skippedSectionError == nil || error != skippedSectionError { report(skippedSectionError) }
+            if error != skippedSectionError || (!hasPlayed && error == nil) { report(skippedSectionError) }
+            hasPlayed = true
             loadedIndex = currentIndex
             loadedLive = live
             log.notice("playing section \(self.currentIndex) (\(live != nil ? "streaming" : "decoded", privacy: .public))")

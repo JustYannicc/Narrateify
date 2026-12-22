@@ -86,9 +86,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let engines = settings.speechNotice else { return }
         // A login launch must still serve hotkeys and the local API while
         // the notice is on screen.
-        let needsModel = engines.contains(.supertonic) && !state.supertonic.isInstalled
-        let missing = settings.profiles.filter { profile in
-            profile.routes.contains { $0.engine == .apple } && AppleSpeechEngine.defaultVoice(for: profile.language) == nil
+        let unserved = settings.profiles.filter { profile in
+            !profile.routes.contains { state.narrator.health($0.engine, language: profile.language) == .ok }
+        }
+        let needsModel = engines.contains(.supertonic) && !state.supertonic.isInstalled && unserved.contains { profile in
+            profile.routes.contains { $0.engine == .supertonic } && state.supertonicEngine.supports(profile.language)
+        }
+        let missing = unserved.filter { profile in
+            profile.routes.contains { $0.engine == .apple }
+                && !(needsModel && state.supertonicEngine.supports(profile.language)
+                     && profile.routes.contains { $0.engine == .supertonic })
         }.map { $0.language.displayName }
         let controller = NSHostingController(rootView: SpeechChangeNotice(
             engines: engines, needsModel: needsModel, missingVoices: missing

@@ -20,7 +20,7 @@ struct MenuContent: View {
                     Text(message).font(.caption).foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Button { state.narrator.readingFailure = nil } label: { Image(systemName: "xmark") }
+                    Button { state.narrator.dismissReadingFailure() } label: { Image(systemName: "xmark") }
                         .buttonStyle(.borderless).accessibilityLabel("Dismiss reading error")
                 }
             }

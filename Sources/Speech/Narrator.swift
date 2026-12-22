@@ -37,7 +37,17 @@ final class Narrator: ObservableObject {
     var onStatus: ((String) -> Void)?
 
     private let router: SpeechRouter
-    @Published var readingFailure: String?
+    @Published private var currentFailure: String?
+    @Published private var earlierQueueFailure: String?
+    var readingFailure: String? {
+        currentFailure ?? earlierQueueFailure.map { "Earlier queue item: " + $0 }
+    }
+
+    func dismissReadingFailure() {
+        if currentFailure != nil { currentFailure = nil }
+        else { earlierQueueFailure = nil }
+    }
+
     @Published var previewFailure: String?
     private var previewPlayer: AVAudioPlayer?
     /// One audio engine for every narration: building and starting a fresh
@@ -72,12 +82,19 @@ final class Narrator: ObservableObject {
     /// Read `text`. Pass `language` when it's already known (translation
     /// output) to skip detection; `choice` pins an engine/voice (local API).
     func read(_ text: String, language: ReadingLanguage? = nil, choice: VoiceChoice? = nil,
-              showOverlay: Bool = true) {
+              showOverlay: Bool = true, continuingQueue: Bool = false) {
         let started = Date()
         stop()
         let language = language ?? choice?.language
         let sections = ReadingPlanner.plan(text, languages: language.map { [$0] } ?? settings.languages)
         guard !sections.isEmpty else { return }
+        if continuingQueue {
+            // A successful next item cannot recover a skipped item.
+            if let currentFailure { earlierQueueFailure = currentFailure }
+            currentFailure = nil
+        } else {
+            earlierQueueFailure = nil
+        }
         let planned = Date()
         let routeLog = RouteLog()
         log.notice("read: \(sections.count) sections, languages \(sections.map(\.language.code).joined(separator: ","), privacy: .public)")
@@ -97,8 +114,8 @@ final class Narrator: ObservableObject {
         }, player: sectionPlayer, defaults: .standard)
         sessionRef = session
         session.onErrorChange = { [weak self] message in
-            guard let self, message != nil || self.readingFailure != nil else { return }
-            self.readingFailure = message
+            guard let self else { return }
+            self.currentFailure = message
             self.onStatus?(message == nil ? "Reading…" : "Reading failed. Check Settings → Reading.")
         }
         session.onFinished = { [weak self, weak session] in
@@ -144,7 +161,7 @@ final class Narrator: ObservableObject {
             sectionPlayer.shutdown()   // release the audio hardware while idle
         }
         if session.error == nil {
-            readingFailure = nil
+            currentFailure = nil
             onStatus?(routeLog.fallbackNote.map { "Finished · " + $0 } ?? "Finished")
         }
         onFinished?()

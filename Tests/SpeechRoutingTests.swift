@@ -180,6 +180,27 @@ final class NarratorTests: XCTestCase {
         XCTAssertFalse(statuses.contains("Finished"))
     }
 
+    func testAutomaticQueueAdvanceKeepsPriorFailureAndRetryRestoresStatus() throws {
+        let narrator = Narrator(engines: [InstantEngine()])
+        var status = ""
+        narrator.onStatus = { status = $0 }
+        narrator.read("First.", showOverlay: false)
+        let first = try XCTUnwrap(narrator.session)
+        first.onErrorChange?("First failed")
+        narrator.read("Second.", showOverlay: false, continuingQueue: true)
+        let second = try XCTUnwrap(narrator.session)
+        second.onErrorChange?(nil)
+        XCTAssertEqual(narrator.readingFailure, "Earlier queue item: First failed")
+        second.onErrorChange?("Output failed")
+        narrator.dismissReadingFailure()
+        second.onErrorChange?(nil)
+        XCTAssertEqual(status, "Reading…")
+        XCTAssertEqual(narrator.readingFailure, "Earlier queue item: First failed")
+        narrator.dismissReadingFailure()
+        XCTAssertNil(narrator.readingFailure)
+        narrator.stop()
+    }
+
     /// A stopped session (and its cached audio) must be freed — the synthesize
     /// closure once captured the session strongly.
     func testStoppedSessionIsReleased() async throws {

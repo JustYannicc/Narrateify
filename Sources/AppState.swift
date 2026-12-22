@@ -400,7 +400,7 @@ final class AppState: ObservableObject {
     private func playNextInQueue() {
         guard !queue.isEmpty else { return }
         let next = queue.removeFirst()
-        narrate(next.text)
+        narrate(next.text, continuingQueue: true)
     }
 
     private func handlePlaybackFinished() {
@@ -660,7 +660,8 @@ final class AppState: ObservableObject {
 
     /// `choice` (local API) pins engine/voice/language and skips translation;
     /// `preprocessed` means the caller already cleaned (or chose not to).
-    func narrate(_ text: String, choice: VoiceChoice? = nil, preprocessed: Bool = false) {
+    func narrate(_ text: String, choice: VoiceChoice? = nil, preprocessed: Bool = false,
+                 continuingQueue: Bool = false) {
         // Remember the raw text so the clipboard watcher won't repeat it, then
         // clean it (markdown/URLs/abbreviations + pronunciation rules).
         lastClipboardText = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -671,7 +672,7 @@ final class AppState: ObservableObject {
         translationTask = nil
 
         guard translateEnabled, choice == nil else {
-            narrator.read(spoken, choice: choice, showOverlay: overlayEnabled)
+            narrator.read(spoken, choice: choice, showOverlay: overlayEnabled, continuingQueue: continuingQueue)
             startNowPlaying(String(spoken.prefix(80)))
             return
         }
@@ -684,7 +685,7 @@ final class AppState: ObservableObject {
                 let translated = try await Translator(apiKey: openAIKey, target: translateLanguage).translate(spoken)
                 // A newer narration or Stop superseded this one.
                 guard !Task.isCancelled else { return }
-                narrator.read(translated, language: target, showOverlay: overlayEnabled)
+                narrator.read(translated, language: target, showOverlay: overlayEnabled, continuingQueue: continuingQueue)
                 startNowPlaying(String(translated.prefix(80)))
             } catch {
                 if !Task.isCancelled { status = error.localizedDescription }
