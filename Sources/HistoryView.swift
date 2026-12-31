@@ -37,8 +37,10 @@ struct HistoryView: View {
         VStack(spacing: 0) {
             toolbar
             Divider()
-            if history.records.isEmpty {
+            if history.records.isEmpty && history.groups.isEmpty {
                 emptyState
+            } else if !hasMatches {
+                noMatches
             } else {
                 listBody
             }
@@ -99,11 +101,13 @@ struct HistoryView: View {
                 TextField("Search", text: $searchText)
                     .textFieldStyle(.plain)
                     .frame(width: 120)
+                    .onExitCommand { searchText = "" }
                 if !searchText.isEmpty {
                     Button { searchText = "" } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                     }
                     .buttonStyle(.borderless)
+                    .accessibilityLabel("Clear search")
                 }
             }
             .padding(.horizontal, 6).padding(.vertical, 3)
@@ -114,6 +118,8 @@ struct HistoryView: View {
 
             Button {
                 withAnimation(.snappy) {
+                    // Show the new group, even if a search or filter hid everything.
+                    if !hasMatches { searchText = ""; filterProvider = ""; filterModel = "" }
                     let g = history.addGroup()
                     collapsedGroups.remove(g.id)
                     editingGroup = g
@@ -191,13 +197,34 @@ struct HistoryView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 8) {
-            Spacer()
-            Image(systemName: "clock").font(.largeTitle).foregroundStyle(.tertiary)
-            Text("No narrations yet.").foregroundStyle(.secondary)
-            Spacer()
+        ContentUnavailableView {
+            Label("No narrations yet", systemImage: "clock")
+        } description: {
+            Text("Everything Narrateify reads is kept here, so you can play it again, share it or save it.")
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Records exist, but the search or filters hide all of them.
+    private var noMatches: some View {
+        ContentUnavailableView {
+            Label("No matches", systemImage: "magnifyingglass")
+        } description: {
+            Text(searchText.isEmpty ? "Nothing matches these filters."
+                                    : "Nothing matches “\(searchText)”.")
+        } actions: {
+            Button("Clear Search and Filters") {
+                withAnimation(.snappy) { searchText = ""; filterProvider = ""; filterModel = "" }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var hasMatches: Bool {
+        // Unfiltered, groups show even when empty (they're where you file
+        // things), and a saved filter can't hide records that don't exist.
+        history.records.isEmpty || (!isFiltering && searchText.isEmpty)
+            || history.records.contains(where: passesFilter)
     }
 
     private var footer: some View {
@@ -315,7 +342,9 @@ private struct GroupCardView: View {
                 Image(systemName: "ellipsis.circle").foregroundStyle(.secondary)
             }
             .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
             .fixedSize()
+            .accessibilityLabel("Group actions")
         }
         .padding(10)
         .background(group.color.color.opacity(0.13))
@@ -426,26 +455,24 @@ struct HistoryRow: View {
                 Button { state.play(record) } label: {
                     Label("Play", systemImage: "play.fill")
                 }
-                Button {
-                    NSWorkspace.shared.activateFileViewerSelecting([history.fileURL(for: record)])
-                } label: {
-                    Label("Show File", systemImage: "folder")
-                }
                 ShareLink(item: history.exportURL(for: record),
                           subject: Text("Narrateify recording"),
                           preview: SharePreview(record.preview.isEmpty ? "Narration"
                                                                        : record.preview)) {
                     Label("Share", systemImage: "square.and.arrow.up")
                 }
-                Button { saveAs() } label: {
-                    Label("Save As…", systemImage: "square.and.arrow.down")
-                }
                 moveMenu
-                Button(role: .destructive) {
-                    withAnimation(.snappy) { state.delete(record) }
+                Spacer(minLength: 0)
+                Menu {
+                    fileActions
                 } label: {
-                    Label("Delete", systemImage: "trash")
+                    Image(systemName: "ellipsis.circle")
                 }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("More")
+                .accessibilityLabel("More actions")
             }
             .font(.caption)
             .buttonStyle(.borderless)
@@ -453,6 +480,29 @@ struct HistoryRow: View {
         }
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button { state.play(record) } label: { Label("Play", systemImage: "play.fill") }
+            Divider()
+            fileActions
+        }
+    }
+
+    @ViewBuilder private var fileActions: some View {
+        Button {
+            NSWorkspace.shared.activateFileViewerSelecting([history.fileURL(for: record)])
+        } label: {
+            Label("Show in Finder", systemImage: "folder")
+        }
+        Button { saveAs() } label: {
+            Label("Save As…", systemImage: "square.and.arrow.down")
+        }
+        Divider()
+        Button(role: .destructive) {
+            withAnimation(.snappy) { state.delete(record) }
+        } label: {
+            Label("Delete", systemImage: "trash")
+        }
     }
 
     private var moveMenu: some View {
@@ -542,7 +592,12 @@ private struct GroupEditorSheet: View {
                                 .foregroundStyle(.white)
                                 .opacity(c == color ? 1 : 0))
                             .scaleEffect(c == color ? 1.15 : 1)
+                            .contentShape(Circle())
                             .onTapGesture { withAnimation(.snappy) { color = c } }
+                            .accessibilityElement()
+                            .accessibilityLabel(c.label)
+                            .accessibilityAddTraits(c == color ? [.isButton, .isSelected] : .isButton)
+                            .accessibilityAction { color = c }
                     }
                 }
             }
@@ -550,6 +605,7 @@ private struct GroupEditorSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { onCancel() }
+                    .keyboardShortcut(.cancelAction)
                 Button("Save", action: save)
                     .keyboardShortcut(.defaultAction)
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)

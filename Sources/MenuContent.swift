@@ -15,6 +15,16 @@ struct MenuContent: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
 
+            if let message = state.narrator.readingFailure {
+                HStack(alignment: .top) {
+                    Text(message).font(.caption).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button { state.narrator.dismissReadingFailure() } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.borderless).accessibilityLabel("Dismiss reading error")
+                }
+            }
+
             if state.audio.hasAudio {
                 Divider().padding(.vertical, 2)
                 PlayerControls().environmentObject(state)
@@ -22,28 +32,26 @@ struct MenuContent: View {
 
             Divider().padding(.vertical, 2)
 
+            // The global hotkeys, shown as the user has bound them. (A local
+            // .keyboardShortcut here would never fire: the hotkey takes it first.)
             Button { state.narrateSelection() } label: {
-                Label("Narrate Selected Text", systemImage: "text.cursor")
+                MenuRowLabel("Narrate Selected Text", systemImage: "text.cursor",
+                             shortcut: shortcut(.narrateSelection))
             }
-            .keyboardShortcut("r", modifiers: [.control, .option])
 
             Button { state.narrateScreenshot() } label: {
-                Label("Narrate Screenshot", systemImage: "camera.viewfinder")
+                MenuRowLabel("Narrate Screenshot", systemImage: "camera.viewfinder",
+                             shortcut: shortcut(.narrateScreenshot))
             }
-            .keyboardShortcut("s", modifiers: [.control, .option])
 
             Button { state.narrateClipboard() } label: {
-                Label("Narrate Clipboard Text", systemImage: "doc.on.clipboard")
+                MenuRowLabel("Narrate Clipboard Text", systemImage: "doc.on.clipboard",
+                             shortcut: shortcut(.narrateClipboard))
             }
-            .keyboardShortcut("v", modifiers: [.control, .option])
 
             Button { state.showQuickNarrate() } label: {
-                Label("Quick Narrate…", systemImage: "text.bubble")
-            }
-            .keyboardShortcut("n", modifiers: [.control, .option])
-
-            Button { state.readClipboardHighlighted() } label: {
-                Label("Read Clipboard (Highlighted)", systemImage: "text.line.first.and.arrowtriangle.forward")
+                MenuRowLabel("Quick Narrate…", systemImage: "text.bubble",
+                             shortcut: shortcut(.quickNarrate))
             }
 
             Button { state.narrateFile() } label: {
@@ -57,10 +65,9 @@ struct MenuContent: View {
             SleepTimerMenu().environmentObject(state)
 
             Button { state.stop() } label: {
-                Label("Stop", systemImage: "stop.fill")
+                MenuRowLabel("Stop", systemImage: "stop.fill", shortcut: shortcut(.stop))
             }
-            .keyboardShortcut("x", modifiers: [.control, .option])
-            .disabled(!state.audio.hasAudio)
+            .disabled(!state.audio.hasAudio && !state.isReading)
 
             Divider().padding(.vertical, 2)
 
@@ -78,17 +85,68 @@ struct MenuContent: View {
             })
             .animation(.snappy, value: state.settingsWindowOpen)
 
+            if FeedbackReporter.isConfigured {
+                Button { FeedbackWindow.shared.show() } label: {
+                    Label("Send Feedback…", systemImage: "bubble.left")
+                }
+            }
+
             Button(role: .destructive) {
                 NSApplication.shared.terminate(nil)
             } label: {
-                Label("Quit", systemImage: "power")
+                MenuRowLabel("Quit Narrateify", systemImage: "power", shortcut: "⌘Q")
             }
             .buttonStyle(MenuRowButtonStyle(destructive: true))
             .keyboardShortcut("q")
         }
         .buttonStyle(MenuRowButtonStyle())
+        .labelStyle(MenuIconLabelStyle())
         .padding(12)
-        .frame(width: 250)
+        .frame(width: 292)
+    }
+
+    private func shortcut(_ action: ShortcutAction) -> String {
+        state.shortcutStore.shortcut(for: action).display
+    }
+}
+
+/// Icons in a fixed-width column so every row's title starts at the same x.
+struct MenuIconLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 7) {
+            configuration.icon.frame(width: 18)
+            configuration.title
+        }
+    }
+}
+
+/// A menu row's icon and title, with its shortcut trailing in secondary text
+/// the way a real menu shows it.
+struct MenuRowLabel: View {
+    let title: String
+    let systemImage: String
+    var shortcut: String?
+
+    init(_ title: String, systemImage: String, shortcut: String? = nil) {
+        self.title = title
+        self.systemImage = systemImage
+        self.shortcut = shortcut
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Label(title, systemImage: systemImage)
+                .lineLimit(1)
+                .layoutPriority(1)          // the title stays whole; a long shortcut gives way
+            Spacer(minLength: 8)
+            if let shortcut {
+                Text(shortcut)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .accessibilityLabel("Shortcut \(shortcut)")
+            }
+        }
     }
 }
 
@@ -153,17 +211,11 @@ struct QueueSection: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Spacer(minLength: 4)
-                    Button { state.moveQueue(from: [index], to: index - 1) } label: {
-                        Image(systemName: "arrow.up")
-                    }
-                    .disabled(index == 0)
-                    Button { state.moveQueue(from: [index], to: index + 2) } label: {
-                        Image(systemName: "arrow.down")
-                    }
-                    .disabled(index == state.queue.count - 1)
-                    Button { state.removeFromQueue(item) } label: {
-                        Image(systemName: "xmark.circle.fill")
-                    }
+                    queueButton("arrow.up", "Move up") { state.moveQueue(from: [index], to: index - 1) }
+                        .disabled(index == 0)
+                    queueButton("arrow.down", "Move down") { state.moveQueue(from: [index], to: index + 2) }
+                        .disabled(index == state.queue.count - 1)
+                    queueButton("xmark.circle.fill", "Remove from queue") { state.removeFromQueue(item) }
                 }
                 .buttonStyle(.borderless)
                 .font(.caption2)
@@ -172,6 +224,17 @@ struct QueueSection: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 2)
+    }
+
+    private func queueButton(_ symbol: String, _ label: String,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .frame(width: 18, height: 18)
+                .contentShape(Rectangle())
+        }
+        .help(label)
+        .accessibilityLabel(label)
     }
 }
 
@@ -191,15 +254,25 @@ struct SleepTimerMenu: View {
                 Button("\(m) minutes") { state.startSleepTimer(minutes: m) }
             }
         } label: {
-            Label(sleepLabel, systemImage: "moon.zzz")
+            HStack(spacing: 6) {
+                if let ends = state.sleepTimerEnds {
+                    // Ticks on its own; a plain string would freeze at the minute it was armed.
+                    Label {
+                        Text("Sleep Timer · \(Text(timerInterval: Date()...max(ends, Date()), countsDown: true))")
+                    } icon: { Image(systemName: "moon.zzz.fill") }
+                } else {
+                    Label("Sleep Timer", systemImage: "moon.zzz")
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
         }
-        .menuStyle(.borderlessButton)
-    }
-
-    private var sleepLabel: String {
-        guard let ends = state.sleepTimerEnds else { return "Sleep Timer" }
-        let remaining = max(0, Int(ends.timeIntervalSinceNow.rounded()))
-        return "Sleep Timer — \(remaining / 60)m \(remaining % 60)s left"
+        // A button-styled menu picks up MenuRowButtonStyle, so it hovers and
+        // lines up like the rows around it.
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
     }
 }
 
@@ -229,13 +302,18 @@ struct PlayerControls: View {
                 Button { state.audio.skip(by: -5) } label: {
                     Image(systemName: "gobackward.5")
                 }
+                .help("Back 5 seconds")
+                .accessibilityLabel("Back 5 seconds")
                 Button { state.audio.togglePlayPause() } label: {
                     Image(systemName: state.audio.isPlaying ? "pause.fill" : "play.fill")
                         .frame(width: 18)
                 }
+                .accessibilityLabel(state.audio.isPlaying ? "Pause" : "Play")
                 Button { state.audio.skip(by: 5) } label: {
                     Image(systemName: "goforward.5")
                 }
+                .help("Forward 5 seconds")
+                .accessibilityLabel("Forward 5 seconds")
                 Spacer()
                 SpeedMenu().environmentObject(state)
             }
@@ -257,7 +335,11 @@ struct SpeedMenu: View {
                 Button {
                     state.audio.rate = r
                 } label: {
-                    Label(format(r), systemImage: state.audio.rate == r ? "checkmark" : "")
+                    if state.audio.rate == r {
+                        Label(format(r), systemImage: "checkmark")
+                    } else {
+                        Text(format(r))
+                    }
                 }
             }
         } label: {

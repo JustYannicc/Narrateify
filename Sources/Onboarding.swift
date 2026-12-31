@@ -35,7 +35,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         w.styleMask = [.titled, .closable]
         w.isReleasedWhenClosed = false
         w.delegate = self
-        w.setContentSize(NSSize(width: 480, height: 420))
+        w.setContentSize(NSSize(width: 480, height: 500))
         w.center()
         w.makeKeyAndOrderFront(nil)
         window = w
@@ -50,10 +50,16 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     }
 }
 
-private struct OnboardingView: View {
+struct OnboardingView: View {
     let onFinish: () -> Void
+    private let shortcutStore = AppState.shared.shortcutStore
 
-    @State private var step = 0
+    @State private var step: Int
+
+    init(onFinish: @escaping () -> Void, step: Int = 0) {
+        self.onFinish = onFinish
+        _step = State(initialValue: step)
+    }
     @State private var accessibilityOK = AXIsProcessTrusted()
     @State private var screenOK = CGPreflightScreenCaptureAccess()
 
@@ -65,12 +71,14 @@ private struct OnboardingView: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(24)
+                .id(step)
+                .transition(.opacity)
 
             Divider()
             footer
                 .padding(16)
         }
-        .frame(width: 480, height: 420)
+        .frame(width: 480, height: 500)
         .onReceive(recheck) { _ in
             accessibilityOK = AXIsProcessTrusted()
             screenOK = CGPreflightScreenCaptureAccess()
@@ -93,15 +101,20 @@ private struct OnboardingView: View {
                 .font(.system(size: 52))
                 .foregroundStyle(Color.accentColor)
             Text("Narrateify").font(.largeTitle.bold())
-            Text("Narrate any text out loud — selected text, a screen region, or "
-                 + "the clipboard — from anywhere, with a global hotkey.")
+            Text("Reads any text aloud from anywhere: your selection, a region "
+                 + "of the screen, or the clipboard, with one hotkey.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
-            Label("Ready to go: the built-in Apple voice works instantly — no API "
-                  + "key, no download. Add other engines anytime in Settings.",
-                  systemImage: "checkmark.seal.fill")
-                .foregroundStyle(.green)
+                .frame(maxWidth: 360)
+            Label {
+                Text("Works right away with free voices and no API key. Pick other "
+                     + "engines anytime in Settings → Reading.")
+                    .foregroundStyle(.secondary)
+            } icon: {
+                Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
+            }
                 .font(.callout)
+                .frame(maxWidth: 360)
                 .padding(.top, 4)
         }
     }
@@ -137,19 +150,24 @@ private struct OnboardingView: View {
     private var shortcuts: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Your hotkeys").font(.title2.bold())
-            Text("These work in any app. Customize them in Settings → General → "
+            Text("These work in any app. Change them in Settings → General → "
                  + "Shortcuts.")
                 .foregroundStyle(.secondary).font(.callout)
 
-            VStack(alignment: .leading, spacing: 8) {
-                shortcutRow("⌃⌥R", "Narrate selected text")
-                shortcutRow("⌃⌥S", "Narrate a screen region (OCR)")
-                shortcutRow("⌃⌥V", "Narrate the clipboard")
-                shortcutRow("⌃⌥N", "Open Quick Narrate (type/paste)")
-                shortcutRow("⌃⌥Space", "Play / pause")
-                shortcutRow("⌃⌥X", "Stop")
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 7) {
+                ForEach(ShortcutAction.allCases) { action in
+                    GridRow {
+                        Text(shortcutStore.shortcut(for: action).display)
+                            .font(.callout.weight(.medium))
+                            .monospacedDigit()
+                            .padding(.vertical, 2).padding(.horizontal, 7)
+                            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(.quaternary))
+                            .gridColumnAlignment(.trailing)
+                        Text(action.title)
+                    }
+                }
             }
-            .padding(.top, 4)
+            .padding(.top, 2)
         }
     }
 
@@ -174,35 +192,33 @@ private struct OnboardingView: View {
         }
     }
 
-    private func shortcutRow(_ keys: String, _ label: String) -> some View {
-        HStack(spacing: 12) {
-            Text(keys)
-                .font(.system(.callout, design: .monospaced))
-                .frame(width: 80, alignment: .leading)
-                .padding(.vertical, 3).padding(.horizontal, 8)
-                .background(RoundedRectangle(cornerRadius: 5).fill(.quaternary))
-            Text(label)
-            Spacer()
-        }
-    }
-
+    /// Equal-width ends so the dots stay centered whichever buttons show.
     private var footer: some View {
         HStack {
-            if step > 0 {
-                Button("Back") { step -= 1 }
+            HStack {
+                if step > 0 {
+                    Button("Back") { withAnimation(.easeOut(duration: 0.2)) { step -= 1 } }
+                } else {
+                    Button("Skip") { onFinish() }
+                        .help("Close and set this up later")
+                }
+                Spacer(minLength: 0)
             }
-            Spacer()
+            .frame(maxWidth: .infinity)
             PageDots(count: lastStep + 1, current: step)
-            Spacer()
-            if step < lastStep {
-                Button("Continue") { step += 1 }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
-            } else {
-                Button("Get Started") { onFinish() }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
+            HStack {
+                Spacer(minLength: 0)
+                if step < lastStep {
+                    Button("Continue") { withAnimation(.easeOut(duration: 0.2)) { step += 1 } }
+                        .keyboardShortcut(.defaultAction)
+                        .buttonStyle(.borderedProminent)
+                } else {
+                    Button("Get Started") { onFinish() }
+                        .keyboardShortcut(.defaultAction)
+                        .buttonStyle(.borderedProminent)
+                }
             }
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -237,5 +253,7 @@ private struct PageDots: View {
                     .frame(width: 7, height: 7)
             }
         }
+        .accessibilityElement()
+        .accessibilityLabel("Step \(current + 1) of \(count)")
     }
 }
