@@ -19,7 +19,7 @@ final class LiveSection {
     /// Each new chunk, for the player that's playing this section.
     var onBuffer: ((AVAudioPCMBuffer) -> Void)?
     /// Stream completed or aborted, for the player.
-    var onSettled: (() -> Void)?
+    var onSettled: ((State) -> Void)?
 
     /// Hand this to the engine.
     nonisolated let sink: Sink
@@ -65,7 +65,7 @@ final class LiveSection {
     fileprivate func ended(_ outcome: State) {
         guard state == .streaming else { return }
         state = outcome
-        onSettled?()
+        onSettled?(outcome)
         waiters.forEach { $0.resume() }
         waiters.removeAll()
     }

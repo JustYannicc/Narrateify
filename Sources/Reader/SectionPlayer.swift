@@ -189,9 +189,9 @@ final class EngineSectionPlayer: SectionPlayback {
                 guard let self, self.generation == gen else { return }
                 self.schedule(buffer)
             }
-            section.onSettled = { [weak self] in
+            section.onSettled = { [weak self] outcome in
                 guard let self, self.generation == gen else { return }
-                if section.state == .complete { self.scheduleFlush() }
+                if outcome == .complete { self.scheduleFlush() }
                 self.endIfDrained()
             }
             if section.state == .complete { scheduleFlush() }
