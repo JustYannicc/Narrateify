@@ -13,6 +13,7 @@ private final class FakePlayer: SectionPlayback {
     var position: TimeInterval = 0
     var onSectionEnd: (() -> Void)?
     private(set) var played: [Int] = []       // section IDs, in play order
+    private(set) weak var lastStream: LiveSection?
     private(set) var streamed: [Int] = []     // section IDs started while still streaming
     var outputUnavailable = false
     private(set) var paused = false
@@ -27,6 +28,7 @@ private final class FakePlayer: SectionPlayback {
         paused = false
     }
     func playLive(_ section: LiveSection) throws {
+        lastStream = section
         streamed.append(section.section.id)
         loaded = section.section.id
         position = 0
@@ -191,8 +193,13 @@ final class ReaderSessionTests: XCTestCase {
         try await waitUntil("0 settled") { !s.inFlightIndices.contains(0) }
         try await Task.sleep(nanoseconds: 30_000_000)
         XCTAssertEqual(player.played, [], "a completed stream keeps playing, no restart")
+        XCTAssertNotNil(player.lastStream, "still needed for playback")
         player.endSection()
         XCTAssertEqual(s.currentIndex, 1)
+        try await waitUntil("finished stream released") { self.player.lastStream == nil }
+        s.previous()
+        XCTAssertEqual(player.played, [0], "replay uses cached audio without retaining the stream")
+        s.stop()
     }
 
     func testAbortedStreamRestartsWithFallbackAudio() async throws {
@@ -205,6 +212,35 @@ final class ReaderSessionTests: XCTestCase {
         synth.finishStream(0, aborted: true)      // Edge died mid-sentence, Supertonic answered
         try await waitUntil("0 restarted") { self.player.played == [0] }
         XCTAssertEqual(s.currentIndex, 0)
+        try await waitUntil("aborted stream released") { self.player.lastStream == nil }
+        s.stop()
+    }
+
+    func testStopReleasesStreamBeforeSynthesisCompletes() async throws {
+        let s = session(1)
+        s.start()
+        try await waitUntil("requested") { self.synth.waiting == [0] }
+        synth.stream(0)
+        try await waitUntil("streaming") { self.player.lastStream != nil }
+        s.stop()
+        try await waitUntil("cancelled stream released") { self.player.lastStream == nil }
+    }
+
+    func testPrefetchReleasesStreamWithoutAttachingPlayer() async throws {
+        let pipeline = SectionPipeline(sections: makeSections(2), depth: 1) { [synth = self.synth!] in
+            try await synth.synthesize($0, live: $1)
+        }
+        pipeline.schedule(playhead: 0)
+        try await waitUntil("requested") { self.synth.waiting == [0] }
+        synth.complete(0)
+        try await waitUntil("prefetch requested") { self.synth.waiting == [1] }
+        synth.stream(1)
+        try await waitUntil("prefetch has audio") { pipeline.liveSection(at: 1) != nil }
+        weak var stream = pipeline.liveSection(at: 1)
+        synth.finishStream(1)
+        try await waitUntil("prefetch finished") { pipeline.decodedSection(at: 1) != nil }
+        try await waitUntil("prefetch stream released") { stream == nil }
+        XCTAssertNotNil(pipeline.speech(at: 1))
     }
 
     func testPrefetchIsSequentialAndBounded() async throws {

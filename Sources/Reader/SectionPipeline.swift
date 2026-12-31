@@ -117,7 +117,10 @@ final class SectionPipeline {
         let id = nextJobID
         let live = LiveSection(section: section)
         live.onFirstAudio = { [weak self] in
-            guard let self, self.jobs[i]?.id == id, self.playhead != nil, live.sink.ending != .aborted else { return }
+            // The section owns this callback. Capturing it here would keep
+            // its decoder and every PCM buffer alive after the job ends.
+            guard let self, let job = self.jobs[i], job.id == id,
+                  self.playhead != nil, job.live.sink.ending != .aborted else { return }
             self.onLiveAudio?(i)
         }
         let task = Task { [weak self] in
